@@ -58,6 +58,7 @@ const KV_STORE_IN_USE_RETRY_TIMEOUT: Duration = Duration::from_secs(60);
 const KV_STORE_IN_USE_RETRY_INTERVAL: Duration = Duration::from_secs(2);
 pub(crate) const FULL_VERSION: &str =
 	concat!(env!("CARGO_PKG_VERSION"), " (", env!("GIT_HASH"), ")");
+const MAX_CONCURRENT_HTTP2_STREAMS: u32 = 32;
 const MAX_PENDING_TLS_HANDSHAKES: usize = 64;
 const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -724,7 +725,7 @@ fn main() {
 				},
 				res = grpc_listener.accept() => {
 					match res {
-						Ok((stream, _)) => {
+						Ok((stream, peer_addr)) => {
 							let handshake_permit =
 								match Arc::clone(&tls_handshake_semaphore).try_acquire_owned() {
 									Ok(permit) => permit,
@@ -740,6 +741,7 @@ fn main() {
 								metrics_auth_header.clone(),
 								event_sender.clone(),
 								shutdown_rx.clone(),
+								peer_addr.ip(),
 							);
 							let acceptor = tls_acceptor.clone();
 							runtime.spawn(async move {
@@ -755,7 +757,9 @@ fn main() {
 										// connections by keeping established ones idle.
 										drop(handshake_permit);
 										let io_stream = TokioIo::new(tls_stream);
-										if let Err(err) = http2::Builder::new(TokioExecutor::new()).serve_connection(io_stream, node_service).await {
+										let mut builder = http2::Builder::new(TokioExecutor::new());
+										builder.max_concurrent_streams(MAX_CONCURRENT_HTTP2_STREAMS);
+										if let Err(err) = builder.serve_connection(io_stream, node_service).await {
 											error!("Failed to serve TLS connection: {err}");
 										}
 									},
