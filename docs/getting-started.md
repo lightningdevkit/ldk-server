@@ -144,10 +144,14 @@ For both BOLT11 and BOLT12, stdout contains the full shared `PaymentSuccessful` 
 payments, the invoice needed to create a payer proof. Failure includes the failure reason
 if known. Progress messages go to stderr, so you can redirect stdout to save the result as JSON.
 
-The exit code is 0 on success, 2 on payment failure, or 3 on timeout. On timeout, stdout
-contains the latest payment details if available; the payment may still complete later.
+The exit code is 0 on success, 1 on a request or event stream error, 2 on payment failure,
+or 3 on timeout. On timeout, stdout contains the latest payment details if available.
+The payment may still complete later.
 On-chain payments return a transaction ID immediately, without waiting for confirmation.
 Without `--wait`, `pay` returns the payment ID or transaction ID immediately.
+
+If `pay --wait` or `open-channel --wait` exits with code 1, read stderr. If the daemon may
+have accepted the request, check `list-payments` or `list-channels` before retrying.
 
 ### Shell Completions
 
