@@ -15,7 +15,7 @@ is bound and `STOPPING=1` when shutting down. A sample unit file can be found in
 
 The server handles `SIGTERM` and `CTRL-C` (SIGINT). On receipt, it:
 
-1. Signals all active streaming clients (SubscribeEvents) to disconnect
+1. Signals all active streaming clients to disconnect
 2. Stops the LDK Node (persists channel state)
 3. Exits cleanly
 
