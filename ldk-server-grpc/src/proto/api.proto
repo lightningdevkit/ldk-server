@@ -642,6 +642,111 @@ message OpenChannelResponse {
   string user_channel_id = 1;
 }
 
+// Place an order for an inbound channel from the configured LSPS1 LSP.
+message Lsps1RequestChannelRequest {
+  // The balance in satoshis the LSP will contribute to the channel.
+  uint64 lsp_balance_sat = 1;
+
+  // The balance in satoshis the client will contribute to the channel.
+  uint64 client_balance_sat = 2;
+
+  // How long the channel should be leased, in blocks.
+  uint32 channel_expiry_blocks = 3;
+
+  // Whether the channel should be announced to the network.
+  bool announce_channel = 4;
+
+  // Optional hex-encoded LSP node ID. If unset, the first configured LSPS1 LSP is used.
+  optional string lsp_node_id = 5;
+}
+
+// The response for `Lsps1RequestChannel`. The client must pay one of the returned payment
+// options before the LSP opens the channel.
+message Lsps1RequestChannelResponse {
+  Lsps1OrderStatus order_status = 1;
+}
+
+// Check the status of an existing LSPS1 channel order with the configured LSP.
+message Lsps1CheckOrderStatusRequest {
+  // The order ID returned by `Lsps1RequestChannel`.
+  string order_id = 1;
+
+  // The hex-encoded node ID of the LSP that received the order.
+  string lsp_node_id = 2;
+}
+
+// The response for `Lsps1CheckOrderStatus`.
+message Lsps1CheckOrderStatusResponse {
+  Lsps1OrderStatus order_status = 1;
+}
+
+// The status returned by LDK Node for an LSPS1 channel order.
+message Lsps1OrderStatus {
+  string order_id = 1;
+  Lsps1OrderParams order_params = 2;
+  Lsps1PaymentOptions payment_options = 3;
+  // Present after the LSP publishes the channel funding transaction.
+  Lsps1ChannelInfo channel_state = 4;
+}
+
+message Lsps1OrderParams {
+  uint64 lsp_balance_sat = 1;
+  uint64 client_balance_sat = 2;
+  uint32 required_channel_confirmations = 3;
+  uint32 funding_confirms_within_blocks = 4;
+  uint32 channel_expiry_blocks = 5;
+  optional string token = 6;
+  bool announce_channel = 7;
+}
+
+message Lsps1PaymentOptions {
+  Lsps1Bolt11PaymentInfo bolt11 = 1;
+  Lsps1Bolt12PaymentInfo bolt12 = 2;
+  Lsps1OnchainPaymentInfo onchain = 3;
+}
+
+enum Lsps1PaymentState {
+  LSPS1_PAYMENT_STATE_UNSPECIFIED = 0;
+  LSPS1_PAYMENT_STATE_EXPECT_PAYMENT = 1;
+  LSPS1_PAYMENT_STATE_HOLD = 2;
+  LSPS1_PAYMENT_STATE_PAID = 3;
+  LSPS1_PAYMENT_STATE_REFUNDED = 4;
+}
+
+message Lsps1Bolt11PaymentInfo {
+  Lsps1PaymentState state = 1;
+  string expires_at = 2;
+  uint64 fee_total_sat = 3;
+  uint64 order_total_sat = 4;
+  string invoice = 5;
+}
+
+message Lsps1Bolt12PaymentInfo {
+  Lsps1PaymentState state = 1;
+  string expires_at = 2;
+  uint64 fee_total_sat = 3;
+  uint64 order_total_sat = 4;
+  string offer = 5;
+}
+
+message Lsps1OnchainPaymentInfo {
+  Lsps1PaymentState state = 1;
+  string expires_at = 2;
+  uint64 fee_total_sat = 3;
+  uint64 order_total_sat = 4;
+  string address = 5;
+  optional uint32 min_onchain_payment_confirmations = 6;
+  // The LSPS1 value is in satoshis per 1000 weight units (sat/kwu).
+  uint32 min_fee_for_0conf_sat_kwu = 7;
+  optional string refund_onchain_address = 8;
+}
+
+message Lsps1ChannelInfo {
+  string funded_at = 1;
+  string funding_outpoint = 2;
+  string expires_at = 3;
+}
+
 // Increases the channel balance by the given amount.
 // See more: https://docs.rs/ldk-node/latest/ldk_node/struct.Node.html#method.splice_in
 message SpliceInRequest {
@@ -1323,6 +1428,10 @@ service LightningNode {
   rpc SpontaneousSendProbes(SpontaneousSendProbesRequest) returns (SpontaneousSendProbesResponse);
   // Create a new outbound channel.
   rpc OpenChannel(OpenChannelRequest) returns (OpenChannelResponse);
+  // Place an LSPS1 order for an inbound channel from the configured LSP.
+  rpc Lsps1RequestChannel(Lsps1RequestChannelRequest) returns (Lsps1RequestChannelResponse);
+  // Check the status of a previously placed LSPS1 channel order.
+  rpc Lsps1CheckOrderStatus(Lsps1CheckOrderStatusRequest) returns (Lsps1CheckOrderStatusResponse);
   // Splice funds into a channel.
   rpc SpliceIn(SpliceInRequest) returns (SpliceInResponse);
   // Splice funds out of a channel.

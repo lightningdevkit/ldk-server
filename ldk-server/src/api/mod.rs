@@ -52,6 +52,7 @@ pub(crate) mod list_channels;
 pub(crate) mod list_forwarded_payments;
 pub(crate) mod list_payments;
 pub(crate) mod list_peers;
+pub(crate) mod lsps1;
 pub(crate) mod macaroons;
 pub(crate) mod onchain_bump_fee;
 pub(crate) mod onchain_receive;

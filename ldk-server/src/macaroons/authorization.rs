@@ -49,6 +49,8 @@ mod tests {
 			("SpontaneousSend", Some("payments:send")),
 			("SpontaneousSendProbes", Some("payments:send")),
 			("OpenChannel", Some("channels:manage")),
+			("Lsps1RequestChannel", Some("channels:manage")),
+			("Lsps1CheckOrderStatus", Some("channels:read")),
 			("SpliceIn", Some("channels:manage")),
 			("SpliceOut", Some("payments:send")),
 			("BumpChannelFundingFee", Some("channels:manage")),

@@ -862,6 +862,186 @@ pub struct OpenChannelResponse {
 	#[prost(string, tag = "1")]
 	pub user_channel_id: ::prost::alloc::string::String,
 }
+/// Place an order for an inbound channel from the configured LSPS1 LSP.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[cfg_attr(feature = "serde", serde(default))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Lsps1RequestChannelRequest {
+	/// The balance in satoshis the LSP will contribute to the channel.
+	#[prost(uint64, tag = "1")]
+	pub lsp_balance_sat: u64,
+	/// The balance in satoshis the client will contribute to the channel.
+	#[prost(uint64, tag = "2")]
+	pub client_balance_sat: u64,
+	/// How long the channel should be leased, in blocks.
+	#[prost(uint32, tag = "3")]
+	pub channel_expiry_blocks: u32,
+	/// Whether the channel should be announced to the network.
+	#[prost(bool, tag = "4")]
+	pub announce_channel: bool,
+	/// Optional hex-encoded LSP node ID. If unset, the first configured LSPS1 LSP is used.
+	#[prost(string, optional, tag = "5")]
+	pub lsp_node_id: ::core::option::Option<::prost::alloc::string::String>,
+}
+/// The response for `Lsps1RequestChannel`. The client must pay one of the returned payment
+/// options before the LSP opens the channel.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[cfg_attr(feature = "serde", serde(default))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Lsps1RequestChannelResponse {
+	#[prost(message, optional, tag = "1")]
+	pub order_status: ::core::option::Option<Lsps1OrderStatus>,
+}
+/// Check the status of an existing LSPS1 channel order with the configured LSP.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[cfg_attr(feature = "serde", serde(default))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Lsps1CheckOrderStatusRequest {
+	/// The order ID returned by `Lsps1RequestChannel`.
+	#[prost(string, tag = "1")]
+	pub order_id: ::prost::alloc::string::String,
+	/// The hex-encoded node ID of the LSP that received the order.
+	#[prost(string, tag = "2")]
+	pub lsp_node_id: ::prost::alloc::string::String,
+}
+/// The response for `Lsps1CheckOrderStatus`.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[cfg_attr(feature = "serde", serde(default))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Lsps1CheckOrderStatusResponse {
+	#[prost(message, optional, tag = "1")]
+	pub order_status: ::core::option::Option<Lsps1OrderStatus>,
+}
+/// The status returned by LDK Node for an LSPS1 channel order.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[cfg_attr(feature = "serde", serde(default))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Lsps1OrderStatus {
+	#[prost(string, tag = "1")]
+	pub order_id: ::prost::alloc::string::String,
+	#[prost(message, optional, tag = "2")]
+	pub order_params: ::core::option::Option<Lsps1OrderParams>,
+	#[prost(message, optional, tag = "3")]
+	pub payment_options: ::core::option::Option<Lsps1PaymentOptions>,
+	/// Present after the LSP publishes the channel funding transaction.
+	#[prost(message, optional, tag = "4")]
+	pub channel_state: ::core::option::Option<Lsps1ChannelInfo>,
+}
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[cfg_attr(feature = "serde", serde(default))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Lsps1OrderParams {
+	#[prost(uint64, tag = "1")]
+	pub lsp_balance_sat: u64,
+	#[prost(uint64, tag = "2")]
+	pub client_balance_sat: u64,
+	#[prost(uint32, tag = "3")]
+	pub required_channel_confirmations: u32,
+	#[prost(uint32, tag = "4")]
+	pub funding_confirms_within_blocks: u32,
+	#[prost(uint32, tag = "5")]
+	pub channel_expiry_blocks: u32,
+	#[prost(string, optional, tag = "6")]
+	pub token: ::core::option::Option<::prost::alloc::string::String>,
+	#[prost(bool, tag = "7")]
+	pub announce_channel: bool,
+}
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[cfg_attr(feature = "serde", serde(default))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Lsps1PaymentOptions {
+	#[prost(message, optional, tag = "1")]
+	pub bolt11: ::core::option::Option<Lsps1Bolt11PaymentInfo>,
+	#[prost(message, optional, tag = "2")]
+	pub bolt12: ::core::option::Option<Lsps1Bolt12PaymentInfo>,
+	#[prost(message, optional, tag = "3")]
+	pub onchain: ::core::option::Option<Lsps1OnchainPaymentInfo>,
+}
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[cfg_attr(feature = "serde", serde(default))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Lsps1Bolt11PaymentInfo {
+	#[prost(enumeration = "Lsps1PaymentState", tag = "1")]
+	pub state: i32,
+	#[prost(string, tag = "2")]
+	pub expires_at: ::prost::alloc::string::String,
+	#[prost(uint64, tag = "3")]
+	pub fee_total_sat: u64,
+	#[prost(uint64, tag = "4")]
+	pub order_total_sat: u64,
+	#[prost(string, tag = "5")]
+	pub invoice: ::prost::alloc::string::String,
+}
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[cfg_attr(feature = "serde", serde(default))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Lsps1Bolt12PaymentInfo {
+	#[prost(enumeration = "Lsps1PaymentState", tag = "1")]
+	pub state: i32,
+	#[prost(string, tag = "2")]
+	pub expires_at: ::prost::alloc::string::String,
+	#[prost(uint64, tag = "3")]
+	pub fee_total_sat: u64,
+	#[prost(uint64, tag = "4")]
+	pub order_total_sat: u64,
+	#[prost(string, tag = "5")]
+	pub offer: ::prost::alloc::string::String,
+}
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[cfg_attr(feature = "serde", serde(default))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Lsps1OnchainPaymentInfo {
+	#[prost(enumeration = "Lsps1PaymentState", tag = "1")]
+	pub state: i32,
+	#[prost(string, tag = "2")]
+	pub expires_at: ::prost::alloc::string::String,
+	#[prost(uint64, tag = "3")]
+	pub fee_total_sat: u64,
+	#[prost(uint64, tag = "4")]
+	pub order_total_sat: u64,
+	#[prost(string, tag = "5")]
+	pub address: ::prost::alloc::string::String,
+	#[prost(uint32, optional, tag = "6")]
+	pub min_onchain_payment_confirmations: ::core::option::Option<u32>,
+	/// The LSPS1 value is in satoshis per 1000 weight units (sat/kwu).
+	#[prost(uint32, tag = "7")]
+	pub min_fee_for_0conf_sat_kwu: u32,
+	#[prost(string, optional, tag = "8")]
+	pub refund_onchain_address: ::core::option::Option<::prost::alloc::string::String>,
+}
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[cfg_attr(feature = "serde", serde(default))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Lsps1ChannelInfo {
+	#[prost(string, tag = "1")]
+	pub funded_at: ::prost::alloc::string::String,
+	#[prost(string, tag = "2")]
+	pub funding_outpoint: ::prost::alloc::string::String,
+	#[prost(string, tag = "3")]
+	pub expires_at: ::prost::alloc::string::String,
+}
 /// Increases the channel balance by the given amount.
 /// See more: <https://docs.rs/ldk-node/latest/ldk_node/struct.Node.html#method.splice_in>
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -1832,4 +2012,41 @@ pub struct GetPermissionsRequest {}
 pub struct GetPermissionsResponse {
 	#[prost(message, optional, tag = "1")]
 	pub macaroon: ::core::option::Option<MacaroonInfo>,
+}
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum Lsps1PaymentState {
+	Unspecified = 0,
+	ExpectPayment = 1,
+	Hold = 2,
+	Paid = 3,
+	Refunded = 4,
+}
+impl Lsps1PaymentState {
+	/// String value of the enum field names used in the ProtoBuf definition.
+	///
+	/// The values are not transformed in any way and thus are considered stable
+	/// (if the ProtoBuf definition does not change) and safe for programmatic use.
+	pub fn as_str_name(&self) -> &'static str {
+		match self {
+			Lsps1PaymentState::Unspecified => "LSPS1_PAYMENT_STATE_UNSPECIFIED",
+			Lsps1PaymentState::ExpectPayment => "LSPS1_PAYMENT_STATE_EXPECT_PAYMENT",
+			Lsps1PaymentState::Hold => "LSPS1_PAYMENT_STATE_HOLD",
+			Lsps1PaymentState::Paid => "LSPS1_PAYMENT_STATE_PAID",
+			Lsps1PaymentState::Refunded => "LSPS1_PAYMENT_STATE_REFUNDED",
+		}
+	}
+	/// Creates an enum from field names used in the ProtoBuf definition.
+	pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+		match value {
+			"LSPS1_PAYMENT_STATE_UNSPECIFIED" => Some(Self::Unspecified),
+			"LSPS1_PAYMENT_STATE_EXPECT_PAYMENT" => Some(Self::ExpectPayment),
+			"LSPS1_PAYMENT_STATE_HOLD" => Some(Self::Hold),
+			"LSPS1_PAYMENT_STATE_PAID" => Some(Self::Paid),
+			"LSPS1_PAYMENT_STATE_REFUNDED" => Some(Self::Refunded),
+			_ => None,
+		}
+	}
 }
