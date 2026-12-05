@@ -23,10 +23,11 @@ use ldk_server_client::ldk_server_grpc::api::{
 	GetPaymentDetailsRequest, GetPermissionsRequest, GraphGetChannelRequest, GraphGetNodeRequest,
 	GraphListChannelsRequest, GraphListNodesRequest, ListChannelForwardingStatsRequest,
 	ListChannelPairForwardingStatsRequest, ListChannelsRequest, ListForwardedPaymentsRequest,
-	ListMacaroonsRequest, ListPaymentsRequest, ListPeersRequest, OnchainBumpFeeRequest,
-	OnchainReceiveRequest, OnchainSendRequest, OpenChannelRequest, RevokeMacaroonRequest,
-	SignMessageRequest, SpliceInRequest, SpliceOutRequest, SpontaneousSendProbesRequest,
-	SpontaneousSendRequest, UnifiedSendRequest, UpdateChannelConfigRequest, VerifySignatureRequest,
+	ListMacaroonsRequest, ListPaymentsRequest, ListPeersRequest, Lsps1CheckOrderStatusRequest,
+	Lsps1RequestChannelRequest, OnchainBumpFeeRequest, OnchainReceiveRequest, OnchainSendRequest,
+	OpenChannelRequest, RevokeMacaroonRequest, SignMessageRequest, SpliceInRequest,
+	SpliceOutRequest, SpontaneousSendProbesRequest, SpontaneousSendRequest, UnifiedSendRequest,
+	UpdateChannelConfigRequest, VerifySignatureRequest,
 };
 use ldk_server_client::ldk_server_grpc::types::RouteParametersConfig;
 use ldk_server_client::{
@@ -391,6 +392,22 @@ pub async fn handle_unified_send(client: &LdkServerClient, args: Value) -> Resul
 pub async fn handle_open_channel(client: &LdkServerClient, args: Value) -> Result<Value, McpError> {
 	let request: OpenChannelRequest = parse_request_with_amount(args, "channel_amount_sats")?;
 	let response = client.open_channel(request).await.map_err(McpError::from)?;
+	serialize_response(response)
+}
+
+pub async fn handle_lsps1_request_channel(
+	client: &LdkServerClient, args: Value,
+) -> Result<Value, McpError> {
+	let request: Lsps1RequestChannelRequest = parse_request(args)?;
+	let response = client.lsps1_request_channel(request).await.map_err(McpError::from)?;
+	serialize_response(response)
+}
+
+pub async fn handle_lsps1_check_order_status(
+	client: &LdkServerClient, args: Value,
+) -> Result<Value, McpError> {
+	let request: Lsps1CheckOrderStatusRequest = parse_request(args)?;
+	let response = client.lsps1_check_order_status(request).await.map_err(McpError::from)?;
 	serialize_response(response)
 }
 

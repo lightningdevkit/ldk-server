@@ -31,9 +31,10 @@ use ldk_server_client::ldk_server_grpc::endpoints::{
 	GET_PERMISSIONS_PATH, GRAPH_GET_CHANNEL_PATH, GRAPH_GET_NODE_PATH, GRAPH_LIST_CHANNELS_PATH,
 	GRAPH_LIST_NODES_PATH, LIST_CHANNELS_PATH, LIST_CHANNEL_FORWARDING_STATS_PATH,
 	LIST_CHANNEL_PAIR_FORWARDING_STATS_PATH, LIST_FORWARDED_PAYMENTS_PATH, LIST_MACAROONS_PATH,
-	LIST_PAYMENTS_PATH, LIST_PEERS_PATH, ONCHAIN_BUMP_FEE_PATH, ONCHAIN_RECEIVE_PATH,
-	ONCHAIN_SEND_PATH, OPEN_CHANNEL_PATH, REVOKE_MACAROON_PATH, SIGN_MESSAGE_PATH, SPLICE_IN_PATH,
-	SPLICE_OUT_PATH, SPONTANEOUS_SEND_PATH, SPONTANEOUS_SEND_PROBES_PATH, UNIFIED_SEND_PATH,
+	LIST_PAYMENTS_PATH, LIST_PEERS_PATH, LSPS1_CHECK_ORDER_STATUS_PATH, LSPS1_REQUEST_CHANNEL_PATH,
+	ONCHAIN_BUMP_FEE_PATH, ONCHAIN_RECEIVE_PATH, ONCHAIN_SEND_PATH, OPEN_CHANNEL_PATH,
+	REVOKE_MACAROON_PATH, SIGN_MESSAGE_PATH, SPLICE_IN_PATH, SPLICE_OUT_PATH,
+	SPONTANEOUS_SEND_PATH, SPONTANEOUS_SEND_PROBES_PATH, UNIFIED_SEND_PATH,
 	UPDATE_CHANNEL_CONFIG_PATH, VERIFY_SIGNATURE_PATH,
 };
 use ldk_server_client::ldk_server_grpc::permissions::{
@@ -338,6 +339,20 @@ pub fn build_tool_registry() -> ToolRegistry {
 			"Open a new Lightning channel with a remote node",
 			schema::open_channel_schema,
 			|client, args| Box::pin(handlers::handle_open_channel(client, args)),
+		),
+		tool_spec(
+			"lsps1_request_channel",
+			LSPS1_REQUEST_CHANNEL_PATH,
+			"Place an LSPS1 order for an inbound channel from the configured LSP",
+			schema::lsps1_request_channel_schema,
+			|client, args| Box::pin(handlers::handle_lsps1_request_channel(client, args)),
+		),
+		tool_spec(
+			"lsps1_check_order_status",
+			LSPS1_CHECK_ORDER_STATUS_PATH,
+			"Check the status of a previously placed LSPS1 channel order",
+			schema::lsps1_check_order_status_schema,
+			|client, args| Box::pin(handlers::handle_lsps1_check_order_status(client, args)),
 		),
 		tool_spec(
 			"splice_in",

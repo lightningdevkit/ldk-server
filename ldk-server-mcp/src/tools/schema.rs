@@ -673,6 +673,52 @@ pub fn open_channel_schema() -> Value {
 	})
 }
 
+pub fn lsps1_request_channel_schema() -> Value {
+	json!({
+		"type": "object",
+		"properties": {
+			"lsp_balance_sat": {
+				"type": "integer",
+				"description": "The balance in satoshis the LSP will contribute to the channel"
+			},
+			"client_balance_sat": {
+				"type": "integer",
+				"description": "The balance in satoshis the client will contribute to the channel"
+			},
+			"channel_expiry_blocks": {
+				"type": "integer",
+				"description": "How long the channel should be leased, in blocks"
+			},
+			"announce_channel": {
+				"type": "boolean",
+				"description": "Whether the channel should be announced to the network"
+			},
+			"lsp_node_id": {
+				"type": "string",
+				"description": "Optional hex-encoded node ID of the configured LSP to use"
+			}
+		},
+		"required": ["lsp_balance_sat", "client_balance_sat", "channel_expiry_blocks"]
+	})
+}
+
+pub fn lsps1_check_order_status_schema() -> Value {
+	json!({
+		"type": "object",
+		"properties": {
+			"order_id": {
+				"type": "string",
+				"description": "The order ID returned by lsps1_request_channel"
+			},
+			"lsp_node_id": {
+				"type": "string",
+				"description": "Hex-encoded node ID of the LSP that received the order"
+			}
+		},
+		"required": ["order_id", "lsp_node_id"]
+	})
+}
+
 pub fn splice_in_schema() -> Value {
 	json!({
 		"type": "object",

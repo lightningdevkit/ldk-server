@@ -42,14 +42,15 @@ use ldk_server_grpc::api::{
 	ListChannelPairForwardingStatsResponse, ListChannelsRequest, ListChannelsResponse,
 	ListForwardedPaymentsRequest, ListForwardedPaymentsResponse, ListMacaroonsRequest,
 	ListMacaroonsResponse, ListPaymentsRequest, ListPaymentsResponse, ListPeersRequest,
-	ListPeersResponse, OnchainBumpFeeRequest, OnchainBumpFeeResponse, OnchainReceiveRequest,
-	OnchainReceiveResponse, OnchainSendRequest, OnchainSendResponse, OpenChannelRequest,
-	OpenChannelResponse, RevokeMacaroonRequest, RevokeMacaroonResponse, SignMessageRequest,
-	SignMessageResponse, SpliceInRequest, SpliceInResponse, SpliceOutRequest, SpliceOutResponse,
-	SpontaneousSendProbesRequest, SpontaneousSendProbesResponse, SpontaneousSendRequest,
-	SpontaneousSendResponse, SubscribeEventsRequest, UnifiedSendRequest, UnifiedSendResponse,
-	UpdateChannelConfigRequest, UpdateChannelConfigResponse, VerifySignatureRequest,
-	VerifySignatureResponse,
+	ListPeersResponse, Lsps1CheckOrderStatusRequest, Lsps1CheckOrderStatusResponse,
+	Lsps1RequestChannelRequest, Lsps1RequestChannelResponse, OnchainBumpFeeRequest,
+	OnchainBumpFeeResponse, OnchainReceiveRequest, OnchainReceiveResponse, OnchainSendRequest,
+	OnchainSendResponse, OpenChannelRequest, OpenChannelResponse, RevokeMacaroonRequest,
+	RevokeMacaroonResponse, SignMessageRequest, SignMessageResponse, SpliceInRequest,
+	SpliceInResponse, SpliceOutRequest, SpliceOutResponse, SpontaneousSendProbesRequest,
+	SpontaneousSendProbesResponse, SpontaneousSendRequest, SpontaneousSendResponse,
+	SubscribeEventsRequest, UnifiedSendRequest, UnifiedSendResponse, UpdateChannelConfigRequest,
+	UpdateChannelConfigResponse, VerifySignatureRequest, VerifySignatureResponse,
 };
 use ldk_server_grpc::endpoints::{
 	BOLT11_CLAIM_FOR_ID_PATH, BOLT11_FAIL_FOR_ID_PATH, BOLT11_RECEIVE_FOR_HASH_PATH,
@@ -67,9 +68,10 @@ use ldk_server_grpc::endpoints::{
 	GRAPH_LIST_CHANNELS_PATH, GRAPH_LIST_NODES_PATH, GRPC_SERVICE_PREFIX, LIST_CHANNELS_PATH,
 	LIST_CHANNEL_FORWARDING_STATS_PATH, LIST_CHANNEL_PAIR_FORWARDING_STATS_PATH,
 	LIST_FORWARDED_PAYMENTS_PATH, LIST_MACAROONS_PATH, LIST_PAYMENTS_PATH, LIST_PEERS_PATH,
-	ONCHAIN_BUMP_FEE_PATH, ONCHAIN_RECEIVE_PATH, ONCHAIN_SEND_PATH, OPEN_CHANNEL_PATH,
-	REVOKE_MACAROON_PATH, SIGN_MESSAGE_PATH, SPLICE_IN_PATH, SPLICE_OUT_PATH,
-	SPONTANEOUS_SEND_PATH, SPONTANEOUS_SEND_PROBES_PATH, SUBSCRIBE_EVENTS_PATH, UNIFIED_SEND_PATH,
+	LSPS1_CHECK_ORDER_STATUS_PATH, LSPS1_REQUEST_CHANNEL_PATH, ONCHAIN_BUMP_FEE_PATH,
+	ONCHAIN_RECEIVE_PATH, ONCHAIN_SEND_PATH, OPEN_CHANNEL_PATH, REVOKE_MACAROON_PATH,
+	SIGN_MESSAGE_PATH, SPLICE_IN_PATH, SPLICE_OUT_PATH, SPONTANEOUS_SEND_PATH,
+	SPONTANEOUS_SEND_PROBES_PATH, SUBSCRIBE_EVENTS_PATH, UNIFIED_SEND_PATH,
 	UPDATE_CHANNEL_CONFIG_PATH, VERIFY_SIGNATURE_PATH,
 };
 use ldk_server_grpc::events::EventEnvelope;
@@ -331,6 +333,20 @@ impl LdkServerClient {
 		&self, request: OpenChannelRequest,
 	) -> Result<OpenChannelResponse, LdkServerError> {
 		self.grpc_unary(&request, OPEN_CHANNEL_PATH).await
+	}
+
+	/// Place an LSPS1 order for an inbound channel from the configured LSP.
+	pub async fn lsps1_request_channel(
+		&self, request: Lsps1RequestChannelRequest,
+	) -> Result<Lsps1RequestChannelResponse, LdkServerError> {
+		self.grpc_unary(&request, LSPS1_REQUEST_CHANNEL_PATH).await
+	}
+
+	/// Check the status of a previously placed LSPS1 channel order.
+	pub async fn lsps1_check_order_status(
+		&self, request: Lsps1CheckOrderStatusRequest,
+	) -> Result<Lsps1CheckOrderStatusResponse, LdkServerError> {
+		self.grpc_unary(&request, LSPS1_CHECK_ORDER_STATUS_PATH).await
 	}
 
 	/// Splices funds into the channel specified by given request.

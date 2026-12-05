@@ -102,8 +102,8 @@ RPCs with no permission mapping return `UNIMPLEMENTED`, even for admin tokens.
 | `payments:read` | Read payments, forwarded payments, and forwarding statistics |
 | `payments:claim` | Claim or fail held BOLT11 payments |
 | `payments:send` | Send BOLT11, BOLT12, spontaneous and unified payments and probes; splice out |
-| `channels:read` | List channels |
-| `channels:manage` | Open, configure, cooperatively close, splice funds into channels, or bump pending splice fees. Opening a channel can push funds to the counterparty, so this permission can move funds out of the node |
+| `channels:read` | List channels and check LSPS1 order status |
+| `channels:manage` | Open, configure, cooperatively close, splice funds into channels, bump pending splice fees, or request an LSPS1 channel. Opening a channel can push funds to the counterparty, so this permission can move funds out of the node |
 | `channels:force_close` | Force-close channels |
 | `peers:read` | List peers |
 | `peers:manage` | Connect or disconnect peers |
@@ -213,6 +213,22 @@ These RPCs support a manual claim/fail workflow for held payments. See
 | `Bolt11ClaimForId`      | Claim a held payment by its payment ID and preimage                |
 | `Bolt11FailForId`       | Reject a held payment by its payment ID                            |
 
+### LSPS1 Channel Orders
+
+Requires an LSPS1-capable LSP configured in `[[liquidity.lsps_client]]`. Request an inbound
+channel with `Lsps1RequestChannel`, then pay one of the returned BOLT11, BOLT12, or on-chain
+payment options. Use `Lsps1CheckOrderStatus` with the returned `order_id` to check the order again;
+`channel_state` is populated once the LSP publishes the funding transaction. `Lsps1RequestChannel`
+can take an optional `lsp_node_id` to select a configured provider; status checks require the
+`lsp_node_id` of the provider that received the order.
+
+| RPC | Description |
+| --- | --- |
+| `Lsps1RequestChannel` | Place an order for an inbound channel from the configured LSP |
+| `Lsps1CheckOrderStatus` | Check the status of a previously placed LSPS1 order |
+
+`Lsps1RequestChannel` requires `channels:manage`; `Lsps1CheckOrderStatus` requires `channels:read`.
+
 ### BOLT11 JIT Channels (LSPS2)
 
 Requires at least one `[[liquidity.lsps_client]]` entry for an LSPS2-capable LSP. The LSP opens
@@ -248,6 +264,8 @@ a channel just-in-time when the invoice is paid.
 | RPC                     | Description                                                            |
 | ----------------------- | ---------------------------------------------------------------------- |
 | `OpenChannel`           | Open a new outbound channel (with optional push amount and fee config) |
+| `Lsps1RequestChannel`   | Request an inbound channel from the configured LSPS1 LSP                |
+| `Lsps1CheckOrderStatus` | Check the status of an LSPS1 channel order                               |
 | `CloseChannel`          | Cooperatively close a channel                                          |
 | `ForceCloseChannel`     | Force-close a channel unilaterally                                     |
 | `SpliceIn`              | Add on-chain funds to an existing channel                              |

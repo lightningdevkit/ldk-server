@@ -55,14 +55,15 @@ use ldk_server_client::ldk_server_grpc::api::{
 	GraphListNodesRequest, GraphListNodesResponse, ListChannelForwardingStatsRequest,
 	ListChannelPairForwardingStatsRequest, ListChannelsRequest, ListChannelsResponse,
 	ListForwardedPaymentsRequest, ListMacaroonsRequest, ListMacaroonsResponse, ListPaymentsRequest,
-	ListPeersRequest, ListPeersResponse, OnchainBumpFeeRequest, OnchainBumpFeeResponse,
-	OnchainReceiveRequest, OnchainReceiveResponse, OnchainSendRequest, OnchainSendResponse,
-	OpenChannelRequest, OpenChannelResponse, RevokeMacaroonRequest, RevokeMacaroonResponse,
-	SignMessageRequest, SignMessageResponse, SpliceInRequest, SpliceInResponse, SpliceOutRequest,
-	SpliceOutResponse, SpontaneousSendProbesRequest, SpontaneousSendProbesResponse,
-	SpontaneousSendRequest, SpontaneousSendResponse, UnifiedSendRequest, UnifiedSendResponse,
-	UpdateChannelConfigRequest, UpdateChannelConfigResponse, VerifySignatureRequest,
-	VerifySignatureResponse,
+	ListPeersRequest, ListPeersResponse, Lsps1CheckOrderStatusRequest,
+	Lsps1CheckOrderStatusResponse, Lsps1RequestChannelRequest, Lsps1RequestChannelResponse,
+	OnchainBumpFeeRequest, OnchainBumpFeeResponse, OnchainReceiveRequest, OnchainReceiveResponse,
+	OnchainSendRequest, OnchainSendResponse, OpenChannelRequest, OpenChannelResponse,
+	RevokeMacaroonRequest, RevokeMacaroonResponse, SignMessageRequest, SignMessageResponse,
+	SpliceInRequest, SpliceInResponse, SpliceOutRequest, SpliceOutResponse,
+	SpontaneousSendProbesRequest, SpontaneousSendProbesResponse, SpontaneousSendRequest,
+	SpontaneousSendResponse, UnifiedSendRequest, UnifiedSendResponse, UpdateChannelConfigRequest,
+	UpdateChannelConfigResponse, VerifySignatureRequest, VerifySignatureResponse,
 };
 use ldk_server_client::ldk_server_grpc::permissions::MacaroonPreset;
 use ldk_server_client::ldk_server_grpc::types::{
@@ -646,6 +647,26 @@ enum Commands {
 			help = "Seconds to wait when --wait is set. Omit to wait until the open resolves (minimum: 1)"
 		)]
 		wait_timeout: Option<u64>,
+	},
+	#[command(about = "Request an inbound channel from the configured LSPS1 LSP")]
+	Lsps1RequestChannel {
+		#[arg(long, help = "The balance in satoshis the LSP will contribute, e.g. 500000sat")]
+		lsp_balance: Amount,
+		#[arg(long, help = "The balance in satoshis the client will contribute, e.g. 100000sat")]
+		client_balance: Amount,
+		#[arg(long, help = "How long the channel should be leased, in blocks")]
+		channel_expiry_blocks: u32,
+		#[arg(long, help = "Whether the channel should be announced to the network")]
+		announce_channel: bool,
+		#[arg(long, help = "Hex-encoded node ID of the configured LSP to use")]
+		lsp_node_id: Option<String>,
+	},
+	#[command(about = "Check the status of a previously placed LSPS1 channel order")]
+	Lsps1CheckOrderStatus {
+		#[arg(help = "The order ID returned by lsps1-request-channel")]
+		order_id: String,
+		#[arg(long, help = "Hex-encoded node ID of the LSP that received the order")]
+		lsp_node_id: String,
 	},
 	#[command(
 		about = "Increase the channel balance by the given amount, funds will come from the node's on-chain wallet"
@@ -1469,6 +1490,38 @@ async fn main() {
 					client.open_channel(request).await,
 				);
 			}
+		},
+		Commands::Lsps1RequestChannel {
+			lsp_balance,
+			client_balance,
+			channel_expiry_blocks,
+			announce_channel,
+			lsp_node_id,
+		} => {
+			let lsp_balance_sat = lsp_balance.to_sat().unwrap_or_else(|e| handle_error_msg(e));
+			let client_balance_sat =
+				client_balance.to_sat().unwrap_or_else(|e| handle_error_msg(e));
+			handle_response_result::<_, Lsps1RequestChannelResponse>(
+				client
+					.lsps1_request_channel(Lsps1RequestChannelRequest {
+						lsp_balance_sat,
+						client_balance_sat,
+						channel_expiry_blocks,
+						announce_channel,
+						lsp_node_id,
+					})
+					.await,
+			);
+		},
+		Commands::Lsps1CheckOrderStatus { order_id, lsp_node_id } => {
+			handle_response_result::<_, Lsps1CheckOrderStatusResponse>(
+				client
+					.lsps1_check_order_status(Lsps1CheckOrderStatusRequest {
+						order_id,
+						lsp_node_id,
+					})
+					.await,
+			);
 		},
 		Commands::SpliceIn { user_channel_id, counterparty_node_id, splice_amount } => {
 			let amount = match splice_amount.to_sat().unwrap_or_else(|e| handle_error_msg(e)) {

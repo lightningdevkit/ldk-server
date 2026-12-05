@@ -11,7 +11,7 @@ use std::io::{BufRead, BufReader, Write};
 
 use serde_json::{json, Value};
 
-const NUM_TOOLS: usize = 56;
+const NUM_TOOLS: usize = 58;
 const EXPECTED_TOOLS: [&str; NUM_TOOLS] = [
 	"bolt11_claim_for_id",
 	"bolt11_fail_for_id",
@@ -56,6 +56,8 @@ const EXPECTED_TOOLS: [&str; NUM_TOOLS] = [
 	"list_forwarded_payments",
 	"list_payments",
 	"list_peers",
+	"lsps1_check_order_status",
+	"lsps1_request_channel",
 	"onchain_bump_fee",
 	"onchain_receive",
 	"onchain_send",
