@@ -82,7 +82,7 @@ use ldk_server_grpc::grpc::{
 };
 use prost::Message;
 use reqwest::header::HeaderMap;
-use reqwest::{Body, Certificate, Client};
+use reqwest::{Body, Certificate, Client, StatusCode};
 
 use crate::error::LdkServerError;
 use crate::error::LdkServerErrorCode::{
@@ -644,6 +644,7 @@ impl LdkServerClient {
 		if let Some(error) = grpc_error_from_headers(response.headers()) {
 			return Err(error);
 		}
+		validate_grpc_response_headers(response.status(), response.headers())?;
 
 		let payload = read_grpc_unary_response_body(response).await?;
 
@@ -683,6 +684,7 @@ impl LdkServerClient {
 		if let Some(error) = grpc_error_from_headers(response.headers()) {
 			return Err(error);
 		}
+		validate_grpc_response_headers(response.status(), response.headers())?;
 
 		// Convert into an `http::Response` so the body exposes trailer frames.
 		let body = hyper::Response::<Body>::from(response).into_body();
@@ -771,6 +773,44 @@ fn grpc_error_from_headers(headers: &HeaderMap) -> Option<LdkServerError> {
 		.map(percent_decode)
 		.unwrap_or_default();
 	Some(grpc_code_to_error(code, message))
+}
+
+fn is_valid_grpc_content_type(content_type: &str) -> bool {
+	let media_type = content_type.split(';').next().unwrap_or("").trim();
+	media_type.eq_ignore_ascii_case("application/grpc")
+		|| media_type.eq_ignore_ascii_case("application/grpc+proto")
+}
+
+fn validate_grpc_response_headers(
+	status: StatusCode, headers: &HeaderMap,
+) -> Result<(), LdkServerError> {
+	if status != StatusCode::OK {
+		return Err(LdkServerError::new(
+			InternalError,
+			format!("Unexpected HTTP status {} for gRPC response", status),
+		));
+	}
+
+	let content_type = match headers.get("content-type") {
+		Some(value) => value.to_str().map_err(|_| {
+			LdkServerError::new(InternalError, "Invalid content-type header for gRPC response")
+		})?,
+		None => {
+			return Err(LdkServerError::new(
+				InternalError,
+				"Missing content-type header for gRPC response",
+			));
+		},
+	};
+
+	if !is_valid_grpc_content_type(content_type) {
+		return Err(LdkServerError::new(
+			InternalError,
+			format!("Unexpected content-type '{}' for gRPC response", content_type),
+		));
+	}
+
+	Ok(())
 }
 
 /// A server-streaming gRPC response that yields decoded protobuf messages of type `M`.
@@ -1039,5 +1079,60 @@ mod tests {
 	fn test_grpc_code_to_error_unknown_code() {
 		let err = grpc_code_to_error(99, "unknown".to_string());
 		assert_eq!(err.error_code, InternalError);
+	}
+
+	#[test]
+	fn test_validate_grpc_response_headers_accepts_grpc_content_types() {
+		for ct in [
+			"application/grpc",
+			"application/grpc+proto",
+			"application/grpc+proto; charset=utf-8",
+			"Application/GRPC+Proto",
+		] {
+			let mut headers = HeaderMap::new();
+			headers.insert("content-type", HeaderValue::from_str(ct).unwrap());
+			assert!(
+				validate_grpc_response_headers(StatusCode::OK, &headers).is_ok(),
+				"expected {ct} to be accepted"
+			);
+		}
+	}
+
+	#[test]
+	fn test_validate_grpc_response_headers_rejects_non_200_status() {
+		let mut headers = HeaderMap::new();
+		headers.insert("content-type", HeaderValue::from_static("application/grpc+proto"));
+
+		let err = validate_grpc_response_headers(StatusCode::NOT_FOUND, &headers).unwrap_err();
+		assert_eq!(err.error_code, InternalError);
+		assert!(err.message.contains("404"));
+	}
+
+	#[test]
+	fn test_validate_grpc_response_headers_rejects_non_grpc_content_type() {
+		for ct in
+			["text/html", "text/html; charset=utf-8", "application/json", "application/grpc-web"]
+		{
+			let mut headers = HeaderMap::new();
+			headers.insert("content-type", HeaderValue::from_str(ct).unwrap());
+
+			let err = validate_grpc_response_headers(StatusCode::OK, &headers).unwrap_err();
+			assert_eq!(err.error_code, InternalError);
+			assert!(err.message.contains(ct), "unexpected error for {ct}: {}", err.message);
+		}
+	}
+
+	#[test]
+	fn test_validate_grpc_response_headers_rejects_missing_or_invalid_content_type() {
+		let headers = HeaderMap::new();
+		let err = validate_grpc_response_headers(StatusCode::OK, &headers).unwrap_err();
+		assert_eq!(err.error_code, InternalError);
+		assert!(err.message.contains("Missing content-type"));
+
+		let mut headers = HeaderMap::new();
+		headers.insert("content-type", HeaderValue::from_bytes(b"\xff").unwrap());
+		let err = validate_grpc_response_headers(StatusCode::OK, &headers).unwrap_err();
+		assert_eq!(err.error_code, InternalError);
+		assert!(err.message.contains("Invalid content-type"));
 	}
 }
