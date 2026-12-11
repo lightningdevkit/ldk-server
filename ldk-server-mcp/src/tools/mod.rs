@@ -142,7 +142,7 @@ pub fn build_tool_registry() -> ToolRegistry {
 		tool_spec(
 			"revoke_macaroon",
 			REVOKE_MACAROON_PATH,
-			"Revoke a macaroon for new requests",
+			"Revoke a macaroon",
 			schema::revoke_macaroon_schema,
 			|client, args| Box::pin(handlers::handle_revoke_macaroon(client, args)),
 		),
