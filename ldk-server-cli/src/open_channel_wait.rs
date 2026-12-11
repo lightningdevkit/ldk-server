@@ -15,7 +15,9 @@ use ldk_server_client::ldk_server_grpc::events::event_envelope::Event;
 use ldk_server_client::ldk_server_grpc::events::{ChannelState, ChannelStateChanged};
 use ldk_server_client::ldk_server_grpc::types::Channel;
 
-use crate::event_wait::{wait_for_event, WaitOutcome, EXIT_WAIT_FAILED, EXIT_WAIT_TIMEOUT};
+use crate::event_wait::{
+	submit_error, subscribe_error, wait_for_event, WaitOutcome, EXIT_WAIT_FAILED, EXIT_WAIT_TIMEOUT,
+};
 use crate::{handle_error, print_response, sanitize_for_terminal};
 
 /// Subscribe before opening, then wait until the funding transaction is broadcast or the open
@@ -28,9 +30,15 @@ use crate::{handle_error, print_response, sanitize_for_terminal};
 pub(crate) async fn open_channel_and_wait(
 	client: &LdkServerClient, request: OpenChannelRequest, timeout: Option<Duration>,
 ) {
-	let mut events = client.subscribe_channel_events().await.unwrap_or_else(|e| handle_error(e));
+	let mut events = client
+		.subscribe_channel_events()
+		.await
+		.unwrap_or_else(|e| handle_error(subscribe_error("channel events", e)));
 
-	let response = client.open_channel(request).await.unwrap_or_else(|e| handle_error(e));
+	let response = client
+		.open_channel(request)
+		.await
+		.unwrap_or_else(|e| handle_error(submit_error("Channel open request", e)));
 	let user_channel_id = response.user_channel_id;
 
 	let waiting_for = match timeout {
