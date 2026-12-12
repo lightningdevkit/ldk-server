@@ -208,12 +208,15 @@ You must configure **exactly one** of the following sections:
   block/header/tx data from Bitcoin Core's REST interface instead of RPC; RPC is still used
   for calls REST doesn't support (e.g. transaction broadcast). `rest_address` is normally
   the same host:port as `rpc_address`.
-- **`[electrum]`** - Electrum server. Lighter weight, but relies on a trusted third-party
-  server for chain data.
 - **`[esplora]`** - Esplora HTTP API. Convenient for quick testing with a public block
   explorer (e.g., mempool.space), but not recommended for production use.
 
-> **Warning:** When using Electrum or Esplora, LDK cannot verify Lightning gossip messages
+> Electrum is no longer supported: LDK Node dropped it, as Electrum servers before protocol
+> v1.7 can only be asked for whole script histories, which a third party can inflate at will.
+> A config with an `[electrum]` section is refused at startup; switch to `[bitcoind]` or
+> `[esplora]`.
+
+> **Warning:** When using Esplora, LDK cannot verify Lightning gossip messages
 > against the blockchain. This means a malicious peer could flood your node with fake channel
 > announcements, consuming memory and disk. If your node is publicly reachable, use bitcoind.
 
@@ -255,7 +258,7 @@ Basic Auth. See [Operations](operations.md) for scrape configuration.
 ### `[tor]`
 
 SOCKS proxy address for outbound Tor connections. **Only connections to OnionV3 peers** are
-routed through the proxy, other connections (IPv4 peers, Electrum servers, Esplora endpoints)
+routed through the proxy, other connections (IPv4 peers, Esplora endpoints)
 are not proxied. This does not set up inbound connections, to make your node reachable as a
 hidden service, you need to configure Tor separately. See the [Tor guide](tor.md) for the
 full setup.

@@ -129,10 +129,6 @@ pub enum ChainSource {
 		rest_port: Option<u16>,
 		wallet_rescan_from_height: Option<u32>,
 	},
-	Electrum {
-		server_url: String,
-		force_wallet_full_scan: bool,
-	},
 	Esplora {
 		server_url: String,
 		force_wallet_full_scan: bool,
@@ -155,7 +151,7 @@ struct ConfigBuilder {
 	grpc_service_address: Option<String>,
 	storage_dir_path: Option<String>,
 	ldk_node_postgres: Option<PostgresStorageConfig>,
-	electrum_url: Option<String>,
+	electrum_configured: bool,
 	esplora_url: Option<String>,
 	bitcoind_rpc_address: Option<String>,
 	bitcoind_rpc_user: Option<String>,
@@ -228,8 +224,8 @@ impl ConfigBuilder {
 				bitcoind.rest_address.or(self.bitcoind_rest_address.clone());
 		}
 
-		if let Some(electrum) = toml.electrum {
-			self.electrum_url = Some(electrum.server_url);
+		if toml.electrum.is_some() {
+			self.electrum_configured = true;
 		}
 
 		if let Some(esplora) = toml.esplora {
@@ -500,10 +496,15 @@ impl ConfigBuilder {
 			|| self.bitcoind_rpc_user.is_some()
 			|| self.bitcoind_rpc_password.is_some()
 			|| self.bitcoind_rest_address.is_some();
-		let electrum_configured = self.electrum_url.is_some();
+		if self.electrum_configured {
+			return Err(io::Error::new(
+				io::ErrorKind::InvalidInput,
+				"The Electrum chain source is no longer supported by LDK Node. Configure `[bitcoind]` or `[esplora]` instead.",
+			));
+		}
 		let esplora_configured = self.esplora_url.is_some();
 
-		let configured_sources_count = [rpc_configured, electrum_configured, esplora_configured]
+		let configured_sources_count = [rpc_configured, esplora_configured]
 			.iter()
 			.filter(|&&is_configured| is_configured)
 			.count();
@@ -519,7 +520,7 @@ impl ConfigBuilder {
 			if self.force_wallet_full_scan {
 				return Err(io::Error::new(
 					io::ErrorKind::InvalidInput,
-					"`--force-wallet-full-scan` requires the Electrum or Esplora chain source.",
+					"`--force-wallet-full-scan` requires the Esplora chain source.",
 				));
 			}
 
@@ -550,17 +551,6 @@ impl ConfigBuilder {
 				rest_port,
 				wallet_rescan_from_height: self.rescan_from_height,
 			}
-		} else if let Some(url) = self.electrum_url {
-			if self.rescan_from_height.is_some() {
-				return Err(io::Error::new(
-					io::ErrorKind::InvalidInput,
-					"`--rescan-from-height` requires the bitcoind RPC chain source.",
-				));
-			}
-			ChainSource::Electrum {
-				server_url: url,
-				force_wallet_full_scan: self.force_wallet_full_scan,
-			}
 		} else if let Some(url) = self.esplora_url {
 			if self.rescan_from_height.is_some() {
 				return Err(io::Error::new(
@@ -575,7 +565,7 @@ impl ConfigBuilder {
 		} else {
 			return Err(io::Error::new(
 				io::ErrorKind::InvalidInput,
-				"No valid Chain Source configured. Provide Bitcoind, Electrum, or Esplora details.",
+				"No valid Chain Source configured. Provide Bitcoind or Esplora details.",
 			));
 		};
 
@@ -776,7 +766,9 @@ pub struct TomlConfig {
 	node: Option<NodeConfig>,
 	storage: Option<StorageConfig>,
 	bitcoind: Option<BitcoindConfig>,
-	electrum: Option<ElectrumConfig>,
+	/// No longer supported by LDK Node. Still parsed, so that an old config is refused with a
+	/// clear error rather than as an unknown field.
+	electrum: Option<toml::Value>,
 	esplora: Option<EsploraConfig>,
 	liquidity: Option<LiquidityConfig>,
 	log: Option<LogConfig>,
@@ -835,12 +827,6 @@ struct BitcoindConfig {
 	/// RPC (RPC is still used for calls REST doesn't support, e.g. transaction broadcast).
 	/// This is normally the same host:port as `rpc_address`.
 	rest_address: Option<String>,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct ElectrumConfig {
-	server_url: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -1293,7 +1279,7 @@ pub struct ArgsConfig {
 	#[arg(
 		long,
 		env = "LDK_SERVER_FORCE_WALLET_FULL_SCAN",
-		help = "Force wallet full scans until one succeeds. Only supported with Electrum and Esplora chain sources."
+		help = "Force wallet full scans until one succeeds. Only supported with the Esplora chain source."
 	)]
 	force_wallet_full_scan: bool,
 
@@ -1450,7 +1436,7 @@ pub struct ArgsConfig {
 	#[arg(
 		long,
 		env = "LDK_SERVER_TOR_PROXY_ADDRESS",
-		help = "Tor daemon SOCKS proxy address. Only connections to OnionV3 peers will be made via this proxy; other connections (IPv4 peers, Electrum server) will not be routed over Tor."
+		help = "Tor daemon SOCKS proxy address. Only connections to OnionV3 peers will be made via this proxy; other connections (IPv4 peers, Esplora endpoints) will not be routed over Tor."
 	)]
 	tor_proxy_address: Option<String>,
 }
@@ -1824,7 +1810,7 @@ mod tests {
 		);
 		assert_eq!(config.metrics_enabled, expected.metrics_enabled);
 		assert_eq!(config.tor_config, expected.tor_config);
-		// Test case where only electrum is set
+		// Test case where only electrum is set: no longer supported, refused clearly
 
 		let toml_config = r#"
 			[node]
@@ -1869,15 +1855,9 @@ mod tests {
 			"#;
 
 		fs::write(storage_path.join(config_file_name), toml_config).unwrap();
-		let config = load_config(&args_config).unwrap();
-
-		let ChainSource::Electrum { server_url, force_wallet_full_scan } = config.chain_source
-		else {
-			panic!("unexpected chain source");
-		};
-
-		assert_eq!(server_url, "ssl://electrum.blockstream.info:50002");
-		assert!(!force_wallet_full_scan);
+		let err = load_config(&args_config).unwrap_err();
+		assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+		assert!(err.to_string().contains("Electrum chain source is no longer supported"));
 
 		// Test case where only bitcoind is set
 
@@ -3635,20 +3615,9 @@ mod tests {
 
 	#[test]
 	fn test_rescan_from_height_rejects_non_bitcoind_chain_sources() {
-		for (config_file_name, chain_config) in [
-			(
-				"test_rescan_from_height_rejects_electrum.toml",
-				r#"
-				[node]
-				network = "regtest"
-
-				[electrum]
-				server_url = "ssl://electrum.blockstream.info:50002"
-				"#,
-			),
-			(
-				"test_rescan_from_height_rejects_esplora.toml",
-				r#"
+		for (config_file_name, chain_config) in [(
+			"test_rescan_from_height_rejects_esplora.toml",
+			r#"
 				[node]
 				network = "regtest"
 
@@ -3679,21 +3648,10 @@ mod tests {
 	}
 
 	#[test]
-	fn test_force_wallet_full_scan_configures_electrum_and_esplora() {
-		for (config_file_name, chain_config) in [
-			(
-				"test_force_wallet_full_scan_electrum.toml",
-				r#"
-				[node]
-				network = "regtest"
-
-				[electrum]
-				server_url = "ssl://electrum.blockstream.info:50002"
-				"#,
-			),
-			(
-				"test_force_wallet_full_scan_esplora.toml",
-				r#"
+	fn test_force_wallet_full_scan_configures_esplora() {
+		for (config_file_name, chain_config) in [(
+			"test_force_wallet_full_scan_esplora.toml",
+			r#"
 				[node]
 				network = "regtest"
 
@@ -3712,8 +3670,7 @@ mod tests {
 
 			let config = load_config(&args_config).unwrap();
 			let force_wallet_full_scan = match config.chain_source {
-				ChainSource::Electrum { force_wallet_full_scan, .. }
-				| ChainSource::Esplora { force_wallet_full_scan, .. } => force_wallet_full_scan,
+				ChainSource::Esplora { force_wallet_full_scan, .. } => force_wallet_full_scan,
 				ChainSource::Rpc { .. } => {
 					panic!("unexpected chain source")
 				},

@@ -70,7 +70,7 @@ log_to_file = true                            # Enable logging to a file (defaul
 # For CA-signed certs, point cert_path/key_path to your ACME output files.
 #hosts = ["example.com"]                      # Allowed hosts for TLS, will always include "localhost" and "127.0.0.1"
 
-# Must set one of bitcoind, electrum, or esplora
+# Must set one of bitcoind or esplora
 
 # Bitcoin Core settings
 [bitcoind]
@@ -81,11 +81,6 @@ rpc_password = "polarpass"                    # RPC password
 # RPC above is still used for calls REST doesn't support (e.g. transaction broadcast).
 # Normally the same host:port as rpc_address.
 #rest_address = "127.0.0.1:18444"
-
-# Electrum settings
-[electrum]
-server_url = "ssl://electrum.blockstream.info:50002"  # Electrum endpoint
-# server_url = "tcp://electrum.blockstream.info:50001"
 
 # Esplora settings
 [esplora]
@@ -159,7 +154,7 @@ poll_metrics_interval = 60       # The polling interval for metrics in seconds. 
 
 # Tor Config
 [tor]
-# Only connections to OnionV3 peers will be made via this proxy; other connections (IPv4 peers, Electrum server) will not be routed over Tor.
+# Only connections to OnionV3 peers will be made via this proxy; other connections (IPv4 peers, Esplora endpoints) will not be routed over Tor.
 #proxy_address = "127.0.0.1:9050"      # Tor daemon SOCKS proxy address.
 
 # Human-Readable Names (BIP 353) resolution
