@@ -231,6 +231,11 @@ When at least one LSPS2-capable LSP is configured, the `Bolt11ReceiveViaJitChann
 `Bolt11ReceiveVariableAmountViaJitChannel`, `Bolt11ReceiveViaJitChannelForHash` and `Bolt11ReceiveVariableAmountViaJitChannelForHash` RPCs become available, and the cheapest fee offer
 across all LSPS2-capable LSPs is selected per invoice.
 
+BOLT12 offers need no separate call: when an invoice is requested for an offer and the node's
+channels cannot receive the amount, the payment is received through a just-in-time channel
+instead, with the LSP's opening fee deducted from the amount received (reported as
+`counterparty_skimmed_fee_msat`). Without a usable LSP such an invoice request fails.
+
 Set `lsps2_max_total_lsp_fee_limit_msat` in the `[liquidity]` section (or
 `LDK_SERVER_LIQUIDITY_LSPS2_MAX_TOTAL_LSP_FEE_LIMIT_MSAT`) to cap the total fee any LSP may
 charge for a just-in-time channel, for BOLT11 and BOLT12 receives alike. Unset, the fee

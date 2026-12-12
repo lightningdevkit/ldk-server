@@ -219,6 +219,9 @@ Requires at least one `[[liquidity.lsps_client]]` entry for an LSPS2-capable LSP
 a channel just-in-time when the invoice is paid. The most the LSP may charge is set for all
 invoices with `lsps2_max_total_lsp_fee_limit_msat` in the `[liquidity]` config section.
 
+BOLT12 offers (`Bolt12Receive`) use JIT channels on their own when the node's channels cannot
+receive a payment and an LSPS2 LSP is configured.
+
 | RPC                                        | Description                                               |
 |--------------------------------------------|-----------------------------------------------------------|
 | `Bolt11ReceiveViaJitChannel`               | Create a fixed-amount invoice with JIT channel opening    |

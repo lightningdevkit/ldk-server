@@ -2301,6 +2301,63 @@ async fn test_hodl_invoice_fail() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn test_bolt12_receive_via_jit_channel() {
+	let bitcoind = TestBitcoind::new();
+
+	// A: payer
+	let server_a = LdkServerHandle::start(&bitcoind).await;
+	// B: LSP node (all e2e servers include LSPS2 service config, 1% opening fee)
+	let server_b = LdkServerHandle::start(&bitcoind).await;
+
+	// Open channel A -> B, and fund B so it can open the JIT channel to C.
+	setup_funded_channel(&bitcoind, &server_a, &server_b, 1_000_000).await;
+	let addr_b = server_b.client().onchain_receive(OnchainReceiveRequest {}).await.unwrap().address;
+	bitcoind.fund_address(&addr_b, 1.0);
+	mine_and_sync(&bitcoind, &[&server_a, &server_b], 6).await;
+
+	// C: JIT client without any channel, so it has no inbound liquidity.
+	let lsp_pubkey = server_b.node_id().to_string();
+	let lsp_addr = format!("127.0.0.1:{}", server_b.p2p_port);
+	let server_c = LdkServerHandle::start_with_config(&bitcoind, |params| {
+		TestConfigBuilder::new(params).lsps_client(&lsp_pubkey, &lsp_addr, true).build()
+	})
+	.await;
+	let mut events_c = server_c.client().subscribe_events().await.unwrap();
+
+	// C has no channel, so it can only answer A's invoice request directly: connect A to C, as
+	// LDK Node's own BOLT12 JIT test does.
+	let c_addr = format!("127.0.0.1:{}", server_c.p2p_port);
+	run_cli(&server_a, &["connect-peer", server_c.node_id(), &c_addr]);
+
+	// A plain offer: no JIT-specific call is needed.
+	let offer = server_c
+		.client()
+		.bolt12_receive(Bolt12ReceiveRequest {
+			description: "jit offer".to_string(),
+			amount_msat: Some(100_000_000),
+			expiry_secs: None,
+			quantity: None,
+		})
+		.await
+		.unwrap()
+		.offer;
+
+	run_cli(&server_a, &["pay", "--wait", "--wait-timeout", "60", &offer]);
+
+	let received = wait_for_event(&mut events_c, |e| matches!(e, Event::PaymentReceived(_))).await;
+	let Some(Event::PaymentReceived(received)) = &received.event else {
+		panic!("expected PaymentReceived");
+	};
+	let payment = received.payment.clone().unwrap();
+	let Some(payment_kind::Kind::Bolt12Offer(kind)) = payment.kind.unwrap().kind else {
+		panic!("expected a BOLT12 offer payment");
+	};
+	// The LSP withheld its 1% opening fee, and the node received the rest.
+	assert_eq!(kind.counterparty_skimmed_fee_msat, Some(1_000_000));
+	assert_eq!(payment.amount_msat, Some(99_000_000));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn test_jit_hodl_invoice_claim() {
 	let bitcoind = TestBitcoind::new();
 
