@@ -231,6 +231,11 @@ When at least one LSPS2-capable LSP is configured, the `Bolt11ReceiveViaJitChann
 `Bolt11ReceiveVariableAmountViaJitChannel`, `Bolt11ReceiveViaJitChannelForHash` and `Bolt11ReceiveVariableAmountViaJitChannelForHash` RPCs become available, and the cheapest fee offer
 across all LSPS2-capable LSPs is selected per invoice.
 
+Set `lsps2_max_total_lsp_fee_limit_msat` in the `[liquidity]` section (or
+`LDK_SERVER_LIQUIDITY_LSPS2_MAX_TOTAL_LSP_FEE_LIMIT_MSAT`) to cap the total fee any LSP may
+charge for a just-in-time channel, for BOLT11 and BOLT12 receives alike. Unset, the fee
+negotiated with the LSP applies, which never exceeds the payment amount.
+
 Requires each LSP's public key and address. Some LSPs also require an authentication token.
 `trust_peer_0conf` is required and controls whether 0-confirmation channels from that LSP are
 accepted. Setting it to `true` is generally necessary for JIT channels to be usable before

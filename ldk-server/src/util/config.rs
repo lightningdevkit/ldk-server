@@ -69,6 +69,7 @@ pub struct Config {
 	pub lsps_client_config: Option<Vec<LSPSClientConfig>>,
 	#[cfg_attr(not(feature = "experimental-lsps2-support"), allow(dead_code))]
 	pub lsps2_service_config: Option<LSPS2ServiceConfig>,
+	pub lsps2_max_total_lsp_fee_limit_msat: Option<u64>,
 	pub log_level: LevelFilter,
 	pub log_file_path: Option<String>,
 	pub log_max_size_bytes: usize,
@@ -161,6 +162,7 @@ struct ConfigBuilder {
 	force_wallet_full_scan: bool,
 	rgs_server_url: Option<String>,
 	lsps: Option<LiquidityConfig>,
+	lsps2_max_total_lsp_fee_limit_msat: Option<u64>,
 	log_level: Option<String>,
 	log_file_path: Option<String>,
 	log_max_size_mb: Option<u64>,
@@ -243,6 +245,9 @@ impl ConfigBuilder {
 		}
 
 		if let Some(liquidity) = toml.liquidity {
+			self.lsps2_max_total_lsp_fee_limit_msat = liquidity
+				.lsps2_max_total_lsp_fee_limit_msat
+				.or(self.lsps2_max_total_lsp_fee_limit_msat);
 			self.lsps = Some(liquidity);
 		}
 
@@ -358,6 +363,10 @@ impl ConfigBuilder {
 
 		if let Some(anchor_per_channel_reserve_sats) = args.node_anchor_per_channel_reserve_sats {
 			self.anchor_per_channel_reserve_sats = Some(anchor_per_channel_reserve_sats);
+		}
+
+		if let Some(limit) = args.liquidity_lsps2_max_total_lsp_fee_limit_msat {
+			self.lsps2_max_total_lsp_fee_limit_msat = Some(limit);
 		}
 
 		if let Some(mode) = &args.node_forwarded_payment_tracking_mode {
@@ -735,6 +744,7 @@ impl ConfigBuilder {
 			rgs_server_url: self.rgs_server_url,
 			lsps_client_config,
 			lsps2_service_config,
+			lsps2_max_total_lsp_fee_limit_msat: self.lsps2_max_total_lsp_fee_limit_msat,
 			log_level,
 			log_file_path: self.log_file_path,
 			log_max_size_bytes: log_max_size_bytes as usize,
@@ -1066,6 +1076,9 @@ fn build_probing_config(config: Option<ProbingTomlConfig>) -> io::Result<Option<
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct LiquidityConfig {
+	/// The most an LSPS2 LSP may charge, in total, to open a just-in-time channel. Applies to
+	/// every configured LSP and to BOLT11 and BOLT12 receives.
+	lsps2_max_total_lsp_fee_limit_msat: Option<u64>,
 	lsps_client: Option<Vec<LSPSClientTomlConfig>>,
 	lsps2_service: Option<LSPS2ServiceTomlConfig>,
 }
@@ -1348,6 +1361,13 @@ pub struct ArgsConfig {
 
 	#[arg(
 		long,
+		env = "LDK_SERVER_LIQUIDITY_LSPS2_MAX_TOTAL_LSP_FEE_LIMIT_MSAT",
+		help = "The most an LSPS2 LSP may charge, in total, to open a just-in-time channel, in millisatoshis. Applies to all LSPs and to BOLT11 and BOLT12 receives. Unset: no limit beyond the fee negotiated with the LSP, which never exceeds the payment amount."
+	)]
+	liquidity_lsps2_max_total_lsp_fee_limit_msat: Option<u64>,
+
+	#[arg(
+		long,
 		env = "LDK_SERVER_NODE_FORWARDED_PAYMENT_TRACKING_MODE",
 		value_parser = ["stats", "detailed"],
 		ignore_case = true,
@@ -1559,6 +1579,9 @@ mod tests {
 				rpc_user = "bitcoind-testuser"
 				rpc_password = "bitcoind-testpassword"
 
+				[liquidity]
+				lsps2_max_total_lsp_fee_limit_msat = 5000000
+
 				[[liquidity.lsps_client]]
 				node_pubkey = "0217890e3aad8d35bc054f43acc00084b25229ecff0ab68debd82883ad65ee8266"
 				address = "127.0.0.1:39735"
@@ -1604,6 +1627,7 @@ mod tests {
 			node_async_payments_role: Some(String::from("server")),
 			node_enable_zero_fee_commitments: Some(false),
 			node_anchor_per_channel_reserve_sats: Some(10000),
+			liquidity_lsps2_max_total_lsp_fee_limit_msat: Some(2_000_000),
 			node_forwarded_payment_tracking_mode: None,
 			probing_strategy: None,
 			probing_top_node_count: None,
@@ -1649,6 +1673,7 @@ mod tests {
 			node_async_payments_role: None,
 			node_enable_zero_fee_commitments: None,
 			node_anchor_per_channel_reserve_sats: None,
+			liquidity_lsps2_max_total_lsp_fee_limit_msat: None,
 			node_forwarded_payment_tracking_mode: None,
 			probing_strategy: None,
 			probing_top_node_count: None,
@@ -1761,6 +1786,7 @@ mod tests {
 				client_trusts_lsp: true,
 				disable_client_reserve: false,
 			}),
+			lsps2_max_total_lsp_fee_limit_msat: Some(5_000_000),
 			log_level: LevelFilter::Trace,
 			log_file_path: Some("/var/log/ldk-server.log".to_string()),
 			log_max_size_bytes: 50 * 1024 * 1024,
@@ -1793,6 +1819,10 @@ mod tests {
 		assert_eq!(config.chain_source, expected.chain_source);
 		assert_eq!(config.rgs_server_url, expected.rgs_server_url);
 		assert_eq!(config.lsps_client_config, expected.lsps_client_config);
+		assert_eq!(
+			config.lsps2_max_total_lsp_fee_limit_msat,
+			expected.lsps2_max_total_lsp_fee_limit_msat
+		);
 		#[cfg(feature = "experimental-lsps2-support")]
 		assert_eq!(config.lsps2_service_config.is_some(), expected.lsps2_service_config.is_some());
 		assert_eq!(config.log_level, expected.log_level);
@@ -2741,6 +2771,7 @@ mod tests {
 			rgs_server_url: None,
 			lsps_client_config: None,
 			lsps2_service_config: None,
+			lsps2_max_total_lsp_fee_limit_msat: Some(2_000_000),
 			log_level: LevelFilter::Info,
 			log_file_path: Some("/tmp_cli/ldk-server.log".to_string()),
 			pathfinding_scores_source_url: Some("https://example.com/".to_string()),
@@ -2764,6 +2795,10 @@ mod tests {
 		assert_eq!(config.listening_addrs, expected.listening_addrs);
 		assert_eq!(config.announcement_addrs, expected.announcement_addrs);
 		assert_eq!(config.network, expected.network);
+		assert_eq!(
+			config.lsps2_max_total_lsp_fee_limit_msat,
+			expected.lsps2_max_total_lsp_fee_limit_msat
+		);
 		assert_eq!(config.grpc_service_addr, expected.grpc_service_addr);
 		assert_eq!(config.storage_dir_path, expected.storage_dir_path);
 		assert_eq!(config.ldk_node_storage, expected.ldk_node_storage);
@@ -2880,6 +2915,7 @@ mod tests {
 				client_trusts_lsp: true,
 				disable_client_reserve: false,
 			}),
+			lsps2_max_total_lsp_fee_limit_msat: Some(2_000_000),
 			log_level: LevelFilter::Info,
 			log_file_path: Some("/tmp_cli/ldk-server.log".to_string()),
 			pathfinding_scores_source_url: Some("https://example.com/".to_string()),
@@ -2911,6 +2947,10 @@ mod tests {
 		assert_eq!(config.chain_source, expected.chain_source);
 		assert_eq!(config.rgs_server_url, expected.rgs_server_url);
 		assert_eq!(config.lsps_client_config, expected.lsps_client_config);
+		assert_eq!(
+			config.lsps2_max_total_lsp_fee_limit_msat,
+			expected.lsps2_max_total_lsp_fee_limit_msat
+		);
 		#[cfg(feature = "experimental-lsps2-support")]
 		assert_eq!(config.lsps2_service_config.is_some(), expected.lsps2_service_config.is_some());
 		assert_eq!(config.pathfinding_scores_source_url, expected.pathfinding_scores_source_url);
@@ -3624,8 +3664,7 @@ mod tests {
 				[esplora]
 				server_url = "https://mempool.space/api"
 				"#,
-			),
-		] {
+		)] {
 			let storage_path = std::env::temp_dir();
 			fs::write(storage_path.join(config_file_name), chain_config).unwrap();
 			let mut args_config = empty_args_config();
@@ -3658,8 +3697,7 @@ mod tests {
 				[esplora]
 				server_url = "https://mempool.space/api"
 				"#,
-			),
-		] {
+		)] {
 			let storage_path = std::env::temp_dir();
 			let chain_config = format!("{}{}", chain_config, lsps2_service_config_for_feature());
 			fs::write(storage_path.join(config_file_name), chain_config).unwrap();

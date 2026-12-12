@@ -280,7 +280,7 @@ pub(crate) fn payment_kind_to_proto(
 				})),
 			}
 		},
-		PaymentKind::Bolt12Offer { hash, preimage, secret, offer_id, payer_note, quantity } => {
+		PaymentKind::Bolt12Offer { hash, preimage, secret, offer_id, payer_note, quantity, .. } => {
 			ldk_server_grpc::types::PaymentKind {
 				kind: Some(Bolt12Offer(ldk_server_grpc::types::Bolt12Offer {
 					hash: hash.map(|h| h.to_string()),

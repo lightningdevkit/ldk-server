@@ -164,6 +164,8 @@ fn main() {
 	// The server exposes receive-for-hash APIs, so unknown inbound BOLT11 HTLCs
 	// must emit PaymentClaimable instead of being failed back.
 	ldk_node_config.manually_handle_unknown_bolt11_payments = true;
+	ldk_node_config.lsps2_max_total_lsp_fee_limit_msat =
+		config_file.lsps2_max_total_lsp_fee_limit_msat;
 
 	let mut builder = Builder::from_config(ldk_node_config);
 	builder.set_log_facade_logger();
@@ -688,10 +690,12 @@ fn main() {
 							channel_id,
 							user_channel_id,
 							counterparty_node_id,
+							reason,
+							..
 						} => {
 							info!(
-								"SPLICE_NEGOTIATION_FAILED: {} from counterparty {}",
-								channel_id, counterparty_node_id
+								"SPLICE_NEGOTIATION_FAILED: {} from counterparty {}, reason: {:?}",
+								channel_id, counterparty_node_id, reason
 							);
 
 							send_channel_state_event(

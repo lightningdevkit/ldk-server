@@ -201,12 +201,6 @@ enum Commands {
 		payment_id: String,
 		#[arg(help = "The hex-encoded 32-byte payment preimage")]
 		preimage: String,
-		#[arg(
-			short,
-			long,
-			help = "The amount from PaymentClaimable, e.g. 50sat or 50000msat. Used for a lower-bound check, not an exact amount check; validate the event amount before claiming"
-		)]
-		claimable_amount: Option<Amount>,
 	},
 	#[command(about = "Fail/reject a held payment")]
 	Bolt11FailForId {
@@ -226,11 +220,6 @@ enum Commands {
 		description_hash: Option<String>,
 		#[arg(short, long, help = "Invoice expiry time in seconds (default: 86400)")]
 		expiry_secs: Option<u32>,
-		#[arg(
-			long,
-			help = "Maximum total fee an LSP may deduct for opening the JIT channel, e.g. 50sat or 50000msat"
-		)]
-		max_total_lsp_fee_limit: Option<Amount>,
 	},
 	#[command(
 		about = "Create a variable-amount BOLT11 invoice to receive via an LSPS2 JIT channel"
@@ -245,8 +234,6 @@ enum Commands {
 		description_hash: Option<String>,
 		#[arg(short, long, help = "Invoice expiry time in seconds (default: 86400)")]
 		expiry_secs: Option<u32>,
-		#[arg(long, help = "Maximum proportional fee the LSP may deduct in ppm-msat")]
-		max_proportional_lsp_fee_limit_ppm_msat: Option<u64>,
 	},
 	#[command(
 		about = "Create a fixed-amount BOLT11 invoice to receive via an LSPS2 JIT channel for a given payment hash (manual claim required)"
@@ -265,11 +252,6 @@ enum Commands {
 		description_hash: Option<String>,
 		#[arg(short, long, help = "Invoice expiry time in seconds (default: 86400)")]
 		expiry_secs: Option<u32>,
-		#[arg(
-			long,
-			help = "Maximum total fee an LSP may deduct for opening the JIT channel, e.g. 50sat or 50000msat"
-		)]
-		max_total_lsp_fee_limit: Option<Amount>,
 	},
 	#[command(
 		about = "Create a variable-amount BOLT11 invoice to receive via an LSPS2 JIT channel for a given payment hash (manual claim required)"
@@ -286,8 +268,6 @@ enum Commands {
 		description_hash: Option<String>,
 		#[arg(short, long, help = "Invoice expiry time in seconds (default: 86400)")]
 		expiry_secs: Option<u32>,
-		#[arg(long, help = "Maximum proportional fee the LSP may deduct in ppm-msat")]
-		max_proportional_lsp_fee_limit_ppm_msat: Option<u64>,
 	},
 	#[command(about = "Pay a BOLT11 invoice")]
 	Bolt11Send {
@@ -1030,15 +1010,9 @@ async fn main() {
 				client.bolt11_receive_for_hash(request).await,
 			);
 		},
-		Commands::Bolt11ClaimForId { payment_id, preimage, claimable_amount } => {
+		Commands::Bolt11ClaimForId { payment_id, preimage } => {
 			handle_response_result::<_, Bolt11ClaimForIdResponse>(
-				client
-					.bolt11_claim_for_id(Bolt11ClaimForIdRequest {
-						payment_id,
-						claimable_amount_msat: claimable_amount.map(|a| a.to_msat()),
-						preimage,
-					})
-					.await,
+				client.bolt11_claim_for_id(Bolt11ClaimForIdRequest { payment_id, preimage }).await,
 			);
 		},
 		Commands::Bolt11FailForId { payment_id } => {
@@ -1051,13 +1025,11 @@ async fn main() {
 			description,
 			description_hash,
 			expiry_secs,
-			max_total_lsp_fee_limit,
 		} => {
 			let request = Bolt11ReceiveViaJitChannelRequest {
 				amount_msat: amount.to_msat(),
 				description: parse_bolt11_invoice_description(description, description_hash),
 				expiry_secs: expiry_secs.unwrap_or(DEFAULT_EXPIRY_SECS),
-				max_total_lsp_fee_limit_msat: max_total_lsp_fee_limit.map(|a| a.to_msat()),
 			};
 
 			handle_response_result::<_, Bolt11ReceiveViaJitChannelResponse>(
@@ -1068,12 +1040,10 @@ async fn main() {
 			description,
 			description_hash,
 			expiry_secs,
-			max_proportional_lsp_fee_limit_ppm_msat,
 		} => {
 			let request = Bolt11ReceiveVariableAmountViaJitChannelRequest {
 				description: parse_bolt11_invoice_description(description, description_hash),
 				expiry_secs: expiry_secs.unwrap_or(DEFAULT_EXPIRY_SECS),
-				max_proportional_lsp_fee_limit_ppm_msat,
 			};
 
 			handle_response_result::<_, Bolt11ReceiveVariableAmountViaJitChannelResponse>(
@@ -1085,14 +1055,12 @@ async fn main() {
 			description,
 			description_hash,
 			expiry_secs,
-			max_total_lsp_fee_limit,
 			payment_hash,
 		} => {
 			let request = Bolt11ReceiveViaJitChannelForHashRequest {
 				amount_msat: amount.to_msat(),
 				description: parse_bolt11_invoice_description(description, description_hash),
 				expiry_secs: expiry_secs.unwrap_or(DEFAULT_EXPIRY_SECS),
-				max_total_lsp_fee_limit_msat: max_total_lsp_fee_limit.map(|a| a.to_msat()),
 				payment_hash,
 			};
 			handle_response_result::<_, Bolt11ReceiveViaJitChannelForHashResponse>(
@@ -1103,13 +1071,11 @@ async fn main() {
 			description,
 			description_hash,
 			expiry_secs,
-			max_proportional_lsp_fee_limit_ppm_msat,
 			payment_hash,
 		} => {
 			let request = Bolt11ReceiveVariableAmountViaJitChannelForHashRequest {
 				description: parse_bolt11_invoice_description(description, description_hash),
 				expiry_secs: expiry_secs.unwrap_or(DEFAULT_EXPIRY_SECS),
-				max_proportional_lsp_fee_limit_ppm_msat,
 				payment_hash,
 			};
 			handle_response_result::<_, Bolt11ReceiveVariableAmountViaJitChannelForHashResponse>(

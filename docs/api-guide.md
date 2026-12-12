@@ -216,7 +216,8 @@ These RPCs support a manual claim/fail workflow for held payments. See
 ### BOLT11 JIT Channels (LSPS2)
 
 Requires at least one `[[liquidity.lsps_client]]` entry for an LSPS2-capable LSP. The LSP opens
-a channel just-in-time when the invoice is paid.
+a channel just-in-time when the invoice is paid. The most the LSP may charge is set for all
+invoices with `lsps2_max_total_lsp_fee_limit_msat` in the `[liquidity]` config section.
 
 | RPC                                        | Description                                               |
 |--------------------------------------------|-----------------------------------------------------------|
@@ -413,15 +414,12 @@ Hodl invoices allow you to inspect and conditionally accept incoming payments:
    the same invoice more than once. Each payment has a separate event and payment ID.
 4. **Decide before `claim_deadline`:**
     - **Accept an expected payment:** Check the event's `claimable_amount_msat` against the amount
-      you expect. Call `Bolt11ClaimForId` with its payment ID, preimage, and the event's claimable
-      amount.
+      you expect. Call `Bolt11ClaimForId` with its payment ID and preimage.
     - **Reject an unexpected payment:** Call `Bolt11FailForId` with its payment ID. Reject duplicate
       and late payments instead of ignoring or claiming them.
 
-The claim request's optional amount is passed to LDK Node for a lower-bound check against its
-stored payment amount, less any skimmed fee. It is not an exact amount check or a request to claim
-that many millisatoshis. A larger supplied amount passes this check; omitting it skips the check.
-Always validate the event's amount before you claim the payment.
+`Bolt11ClaimForId` does not check the amount: always validate the event's amount before you claim
+the payment. For a JIT invoice the event reports the amount net of the LSP's fee.
 
 The payment is held in a pending state until you claim it, fail it, or its `claim_deadline` is
 reached. `PaymentClaimable` notifications are best-effort and are not replayed. If you miss the

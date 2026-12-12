@@ -33,7 +33,6 @@ pub(crate) async fn handle_bolt11_receive_via_jit_channel_request(
 		request.amount_msat,
 		&description,
 		request.expiry_secs,
-		request.max_total_lsp_fee_limit_msat,
 	)?;
 
 	Ok(Bolt11ReceiveViaJitChannelResponse { invoice: invoice.to_string() })
@@ -43,11 +42,10 @@ pub(crate) async fn handle_bolt11_receive_variable_amount_via_jit_channel_reques
 	context: Arc<Context>, request: Bolt11ReceiveVariableAmountViaJitChannelRequest,
 ) -> Result<Bolt11ReceiveVariableAmountViaJitChannelResponse, LdkServerError> {
 	let description = proto_to_bolt11_description(request.description)?;
-	let invoice = context.node.bolt11_payment().receive_variable_amount_via_jit_channel(
-		&description,
-		request.expiry_secs,
-		request.max_proportional_lsp_fee_limit_ppm_msat,
-	)?;
+	let invoice = context
+		.node
+		.bolt11_payment()
+		.receive_variable_amount_via_jit_channel(&description, request.expiry_secs)?;
 
 	Ok(Bolt11ReceiveVariableAmountViaJitChannelResponse { invoice: invoice.to_string() })
 }
@@ -67,7 +65,6 @@ pub(crate) async fn handle_bolt11_receive_via_jit_channel_for_hash_request(
 		request.amount_msat,
 		&description,
 		request.expiry_secs,
-		request.max_total_lsp_fee_limit_msat,
 		payment_hash,
 	)?;
 
@@ -88,7 +85,6 @@ pub(crate) async fn handle_bolt11_receive_variable_amount_via_jit_channel_for_ha
 	let invoice = context.node.bolt11_payment().receive_variable_amount_via_jit_channel_for_hash(
 		&description,
 		request.expiry_secs,
-		request.max_proportional_lsp_fee_limit_ppm_msat,
 		payment_hash,
 	)?;
 	Ok(Bolt11ReceiveVariableAmountViaJitChannelForHashResponse { invoice: invoice.to_string() })

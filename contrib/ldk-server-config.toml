@@ -86,6 +86,13 @@ rpc_password = "polarpass"                    # RPC password
 [esplora]
 server_url = "https://mempool.space/api"      # Esplora endpoint
 
+# Liquidity
+[liquidity]
+# The most an LSPS2 LSP may charge, in total, to open a just-in-time channel, for BOLT11 and
+# BOLT12 receives alike. Unset: no limit beyond the fee negotiated with the LSP, which never
+# exceeds the payment amount.
+#lsps2_max_total_lsp_fee_limit_msat = 5000000
+
 # LSPS Client Support
 # Repeat this section to register several LSPs. Supported protocols are discovered per
 # LSP via bLIP-50 / LSPS0 on startup. Only LSPS2 is supported at present.
