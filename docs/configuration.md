@@ -208,12 +208,15 @@ You must configure **exactly one** of the following sections:
   block/header/tx data from Bitcoin Core's REST interface instead of RPC; RPC is still used
   for calls REST doesn't support (e.g. transaction broadcast). `rest_address` is normally
   the same host:port as `rpc_address`.
-- **`[electrum]`** - Electrum server. Lighter weight, but relies on a trusted third-party
-  server for chain data.
 - **`[esplora]`** - Esplora HTTP API. Convenient for quick testing with a public block
   explorer (e.g., mempool.space), but not recommended for production use.
 
-> **Warning:** When using Electrum or Esplora, LDK cannot verify Lightning gossip messages
+> Electrum is no longer supported: LDK Node dropped it, as Electrum servers before protocol
+> v1.7 can only be asked for whole script histories, which a third party can inflate at will.
+> A config with an `[electrum]` section is refused at startup; switch to `[bitcoind]` or
+> `[esplora]`.
+
+> **Warning:** When using Esplora, LDK cannot verify Lightning gossip messages
 > against the blockchain. This means a malicious peer could flood your node with fake channel
 > announcements, consuming memory and disk. If your node is publicly reachable, use bitcoind.
 
@@ -227,6 +230,16 @@ currently supports LSPS2 only, so an LSP that does not advertise it is registere
 When at least one LSPS2-capable LSP is configured, the `Bolt11ReceiveViaJitChannel`, 
 `Bolt11ReceiveVariableAmountViaJitChannel`, `Bolt11ReceiveViaJitChannelForHash` and `Bolt11ReceiveVariableAmountViaJitChannelForHash` RPCs become available, and the cheapest fee offer
 across all LSPS2-capable LSPs is selected per invoice.
+
+BOLT12 offers need no separate call: when an invoice is requested for an offer and the node's
+channels cannot receive the amount, the payment is received through a just-in-time channel
+instead, with the LSP's opening fee deducted from the amount received (reported as
+`counterparty_skimmed_fee_msat`). Without a usable LSP such an invoice request fails.
+
+Set `lsps2_max_total_lsp_fee_limit_msat` in the `[liquidity]` section (or
+`LDK_SERVER_LIQUIDITY_LSPS2_MAX_TOTAL_LSP_FEE_LIMIT_MSAT`) to cap the total fee any LSP may
+charge for a just-in-time channel, for BOLT11 and BOLT12 receives alike. Unset, the fee
+negotiated with the LSP applies, which never exceeds the payment amount.
 
 Requires each LSP's public key and address. Some LSPs also require an authentication token.
 `trust_peer_0conf` is required and controls whether 0-confirmation channels from that LSP are
@@ -255,7 +268,7 @@ Basic Auth. See [Operations](operations.md) for scrape configuration.
 ### `[tor]`
 
 SOCKS proxy address for outbound Tor connections. **Only connections to OnionV3 peers** are
-routed through the proxy, other connections (IPv4 peers, Electrum servers, Esplora endpoints)
+routed through the proxy, other connections (IPv4 peers, Esplora endpoints)
 are not proxied. This does not set up inbound connections, to make your node reachable as a
 hidden service, you need to configure Tor separately. See the [Tor guide](tor.md) for the
 full setup.

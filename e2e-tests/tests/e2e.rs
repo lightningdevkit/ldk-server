@@ -1966,10 +1966,8 @@ async fn forwarded_payment_event_and_history(tracking_mode: &str) {
 	let description = ldk_node::lightning_invoice::Bolt11InvoiceDescription::Direct(
 		ldk_node::lightning_invoice::Description::new("test jit".to_string()).unwrap(),
 	);
-	let jit_invoice = node_c
-		.bolt11_payment()
-		.receive_via_jit_channel(100_000_000, &description, 3600, None)
-		.unwrap();
+	let jit_invoice =
+		node_c.bolt11_payment().receive_via_jit_channel(100_000_000, &description, 3600).unwrap();
 
 	let sent_at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
 	// A pays the JIT invoice (routes through B)
@@ -2152,7 +2150,6 @@ async fn forwarded_payment_event_and_history(tracking_mode: &str) {
 async fn test_hodl_invoice_claim() {
 	enum InvalidClaim {
 		WrongPreimage,
-		InsufficientAmount,
 	}
 
 	let bitcoind = TestBitcoind::new();
@@ -2164,15 +2161,10 @@ async fn test_hodl_invoice_claim() {
 
 	setup_funded_channel(&bitcoind, &server_a, &server_b, 100_000).await;
 
-	// Test optional amount verification and rejected claim inputs.
-	let test_cases = [
-		([42u8; 32], Some("10000000msat"), None),
-		([44u8; 32], None, None),
-		([45u8; 32], Some("10000000msat"), Some(InvalidClaim::WrongPreimage)),
-		([46u8; 32], Some("10000000msat"), Some(InvalidClaim::InsufficientAmount)),
-	];
+	// Test a plain claim and a rejected claim input.
+	let test_cases = [([42u8; 32], None), ([45u8; 32], Some(InvalidClaim::WrongPreimage))];
 
-	for (preimage_bytes, amount, invalid_claim) in &test_cases {
+	for (preimage_bytes, invalid_claim) in &test_cases {
 		let preimage_hex = preimage_bytes.to_lower_hex_string();
 		let payment_hash_hex =
 			sha256::Hash::hash(preimage_bytes).to_byte_array().to_lower_hex_string();
@@ -2206,15 +2198,13 @@ async fn test_hodl_invoice_claim() {
 
 		if let Some(invalid_claim) = invalid_claim {
 			let invalid_preimage = [99u8; 32].to_lower_hex_string();
-			let (attempted_preimage, attempted_amount) = match invalid_claim {
-				InvalidClaim::WrongPreimage => (&invalid_preimage, Some(10_000_000)),
-				InvalidClaim::InsufficientAmount => (&preimage_hex, Some(9_999_999)),
+			let attempted_preimage = match invalid_claim {
+				InvalidClaim::WrongPreimage => &invalid_preimage,
 			};
 			let error = server_b
 				.client()
 				.bolt11_claim_for_id(Bolt11ClaimForIdRequest {
 					payment_id: claimable_event.payment_id.clone(),
-					claimable_amount_msat: attempted_amount,
 					preimage: attempted_preimage.clone(),
 				})
 				.await
@@ -2223,12 +2213,7 @@ async fn test_hodl_invoice_claim() {
 		}
 
 		// Claim the payment on B
-		let mut args: Vec<&str> =
-			vec!["bolt11-claim-for-id", &claimable_event.payment_id, &preimage_hex];
-		if let Some(amt) = amount {
-			args.extend(["-c", amt]);
-		}
-		run_cli(&server_b, &args);
+		run_cli(&server_b, &["bolt11-claim-for-id", &claimable_event.payment_id, &preimage_hex]);
 
 		// Wait for PaymentSuccessful on A after claim (drain other events)
 		let successful =
@@ -2316,6 +2301,63 @@ async fn test_hodl_invoice_fail() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn test_bolt12_receive_via_jit_channel() {
+	let bitcoind = TestBitcoind::new();
+
+	// A: payer
+	let server_a = LdkServerHandle::start(&bitcoind).await;
+	// B: LSP node (all e2e servers include LSPS2 service config, 1% opening fee)
+	let server_b = LdkServerHandle::start(&bitcoind).await;
+
+	// Open channel A -> B, and fund B so it can open the JIT channel to C.
+	setup_funded_channel(&bitcoind, &server_a, &server_b, 1_000_000).await;
+	let addr_b = server_b.client().onchain_receive(OnchainReceiveRequest {}).await.unwrap().address;
+	bitcoind.fund_address(&addr_b, 1.0);
+	mine_and_sync(&bitcoind, &[&server_a, &server_b], 6).await;
+
+	// C: JIT client without any channel, so it has no inbound liquidity.
+	let lsp_pubkey = server_b.node_id().to_string();
+	let lsp_addr = format!("127.0.0.1:{}", server_b.p2p_port);
+	let server_c = LdkServerHandle::start_with_config(&bitcoind, |params| {
+		TestConfigBuilder::new(params).lsps_client(&lsp_pubkey, &lsp_addr, true).build()
+	})
+	.await;
+	let mut events_c = server_c.client().subscribe_events().await.unwrap();
+
+	// C has no channel, so it can only answer A's invoice request directly: connect A to C, as
+	// LDK Node's own BOLT12 JIT test does.
+	let c_addr = format!("127.0.0.1:{}", server_c.p2p_port);
+	run_cli(&server_a, &["connect-peer", server_c.node_id(), &c_addr]);
+
+	// A plain offer: no JIT-specific call is needed.
+	let offer = server_c
+		.client()
+		.bolt12_receive(Bolt12ReceiveRequest {
+			description: "jit offer".to_string(),
+			amount_msat: Some(100_000_000),
+			expiry_secs: None,
+			quantity: None,
+		})
+		.await
+		.unwrap()
+		.offer;
+
+	run_cli(&server_a, &["pay", "--wait", "--wait-timeout", "60", &offer]);
+
+	let received = wait_for_event(&mut events_c, |e| matches!(e, Event::PaymentReceived(_))).await;
+	let Some(Event::PaymentReceived(received)) = &received.event else {
+		panic!("expected PaymentReceived");
+	};
+	let payment = received.payment.clone().unwrap();
+	let Some(payment_kind::Kind::Bolt12Offer(kind)) = payment.kind.unwrap().kind else {
+		panic!("expected a BOLT12 offer payment");
+	};
+	// The LSP withheld its 1% opening fee, and the node received the rest.
+	assert_eq!(kind.counterparty_skimmed_fee_msat, Some(1_000_000));
+	assert_eq!(payment.amount_msat, Some(99_000_000));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn test_jit_hodl_invoice_claim() {
 	let bitcoind = TestBitcoind::new();
 
@@ -2398,16 +2440,7 @@ async fn test_jit_hodl_invoice_claim() {
 	assert!(!claimable_event.payment_id.is_empty());
 
 	// Claim the payment on C
-	let claimable_amount = format!("{}msat", claimable_event.claimable_amount_msat);
-	let args: Vec<&str> = vec![
-		"bolt11-claim-for-id",
-		&claimable_event.payment_id,
-		&preimage_hex_1,
-		"-c",
-		&claimable_amount,
-	];
-
-	run_cli(&server_c, &args);
+	run_cli(&server_c, &["bolt11-claim-for-id", &claimable_event.payment_id, &preimage_hex_1]);
 
 	// Wait for PaymentSuccessful on A after claim (drain other events)
 	let successful =

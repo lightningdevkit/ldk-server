@@ -270,10 +270,6 @@ pub fn bolt11_claim_for_id_schema() -> Value {
 				"type": "string",
 				"description": "The hex-encoded 32-byte payment ID from PaymentClaimable"
 			},
-			"claimable_amount_msat": {
-				"type": "integer",
-				"description": "The amount in millisatoshis that is claimable. If not provided, skips amount verification"
-			},
 			"preimage": {
 				"type": "string",
 				"description": "The hex-encoded 32-byte payment preimage"
@@ -308,10 +304,6 @@ pub fn bolt11_receive_via_jit_channel_schema() -> Value {
 			"expiry_secs": {
 				"type": "integer",
 				"description": "Invoice expiry time in seconds (defaults to 86400 if omitted or 0)"
-			},
-			"max_total_lsp_fee_limit_msat": {
-				"type": "integer",
-				"description": "Optional upper bound for the total fee an LSP may deduct when opening the JIT channel"
 			}
 		},
 		"required": ["amount_msat"]
@@ -326,10 +318,6 @@ pub fn bolt11_receive_variable_amount_via_jit_channel_schema() -> Value {
 			"expiry_secs": {
 				"type": "integer",
 				"description": "Invoice expiry time in seconds (defaults to 86400 if omitted or 0)"
-			},
-			"max_proportional_lsp_fee_limit_ppm_msat": {
-				"type": "integer",
-				"description": "Optional upper bound for the proportional fee, in parts-per-million millisatoshis, that an LSP may deduct when opening the JIT channel"
 			}
 		},
 		"required": []
@@ -349,10 +337,6 @@ pub fn bolt11_receive_via_jit_channel_for_hash_schema() -> Value {
 				"type": "integer",
 				"description": "Invoice expiry time in seconds (defaults to 86400 if omitted or 0)"
 			},
-			"max_total_lsp_fee_limit_msat": {
-				"type": "integer",
-				"description": "Optional upper bound for the total fee an LSP may deduct when opening the JIT channel"
-			},
 			"payment_hash": {
 				"type": "string",
 				"description": "The hex-encoded 32-byte payment hash to use for the invoice"
@@ -370,10 +354,6 @@ pub fn bolt11_receive_variable_amount_via_jit_channel_for_hash_schema() -> Value
 			"expiry_secs": {
 				"type": "integer",
 				"description": "Invoice expiry time in seconds (defaults to 86400 if omitted or 0)"
-			},
-			"max_proportional_lsp_fee_limit_ppm_msat": {
-				"type": "integer",
-				"description": "Optional upper bound for the proportional fee, in parts-per-million millisatoshis, that an LSP may deduct when opening the JIT channel"
 			},
 			"payment_hash": {
 				"type": "string",

@@ -370,6 +370,10 @@ pub struct Bolt12Offer {
 	/// The quantity of an item requested in the offer.
 	#[prost(uint64, optional, tag = "6")]
 	pub quantity: ::core::option::Option<u64>,
+	/// The fee in millisatoshis an LSP withheld from this payment when it was received through an
+	/// LSPS2 just-in-time channel.
+	#[prost(uint64, optional, tag = "7")]
+	pub counterparty_skimmed_fee_msat: ::core::option::Option<u64>,
 }
 /// Represents a BOLT 12 ‘refund’ payment, i.e., a payment for a Refund.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

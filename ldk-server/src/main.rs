@@ -24,7 +24,7 @@ use hex::DisplayHex;
 use hyper::server::conn::http2;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use ldk_node::bitcoin::Network;
-use ldk_node::config::{Config, ElectrumSyncConfig, EsploraSyncConfig};
+use ldk_node::config::{Config, EsploraSyncConfig};
 use ldk_node::lightning::events::{ClosureReason, PaymentFailureReason};
 use ldk_node::lightning::ln::channelmanager::PaymentId;
 use ldk_node::lightning::ln::types::ChannelId;
@@ -164,6 +164,8 @@ fn main() {
 	// The server exposes receive-for-hash APIs, so unknown inbound BOLT11 HTLCs
 	// must emit PaymentClaimable instead of being failed back.
 	ldk_node_config.manually_handle_unknown_bolt11_payments = true;
+	ldk_node_config.lsps2_max_total_lsp_fee_limit_msat =
+		config_file.lsps2_max_total_lsp_fee_limit_msat;
 
 	let mut builder = Builder::from_config(ldk_node_config);
 	builder.set_log_facade_logger();
@@ -205,13 +207,6 @@ fn main() {
 					wallet_rescan_from_height,
 				);
 			},
-		},
-		ChainSource::Electrum { server_url, force_wallet_full_scan } => {
-			let sync_config = force_wallet_full_scan.then(|| ElectrumSyncConfig {
-				force_wallet_full_scan: true,
-				..ElectrumSyncConfig::default()
-			});
-			builder.set_chain_source_electrum(server_url, sync_config);
 		},
 		ChainSource::Esplora { server_url, force_wallet_full_scan } => {
 			let sync_config = force_wallet_full_scan.then(|| EsploraSyncConfig {
@@ -695,10 +690,12 @@ fn main() {
 							channel_id,
 							user_channel_id,
 							counterparty_node_id,
+							reason,
+							..
 						} => {
 							info!(
-								"SPLICE_NEGOTIATION_FAILED: {} from counterparty {}",
-								channel_id, counterparty_node_id
+								"SPLICE_NEGOTIATION_FAILED: {} from counterparty {}, reason: {:?}",
+								channel_id, counterparty_node_id, reason
 							);
 
 							send_channel_state_event(
