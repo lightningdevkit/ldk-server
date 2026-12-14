@@ -1904,7 +1904,7 @@ pub(crate) fn handle_error(e: LdkServerError) -> ! {
 		InternalServerError => "Internal Server Error",
 		InternalError => "Internal Error",
 	};
-	eprintln!("Error ({}): {}", error_type, e.message);
+	eprintln!("Error ({}): {}", error_type, sanitize_for_terminal(e.message));
 	std::process::exit(1); // Exit with status code 1 on error.
 }
 

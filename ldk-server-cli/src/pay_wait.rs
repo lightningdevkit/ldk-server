@@ -17,7 +17,9 @@ use ldk_server_client::ldk_server_grpc::api::{
 use ldk_server_client::ldk_server_grpc::events::event_envelope::Event;
 use ldk_server_client::ldk_server_grpc::events::{PaymentFailed, PaymentSuccessful};
 
-use crate::event_wait::{wait_for_event, WaitOutcome, EXIT_WAIT_FAILED, EXIT_WAIT_TIMEOUT};
+use crate::event_wait::{
+	submit_error, subscribe_error, wait_for_event, WaitOutcome, EXIT_WAIT_FAILED, EXIT_WAIT_TIMEOUT,
+};
 use crate::{handle_error, handle_response_result, print_response, sanitize_for_terminal};
 
 fn lightning_payment_id(response: &UnifiedSendResponse) -> Option<&str> {
@@ -35,13 +37,19 @@ fn lightning_payment_id(response: &UnifiedSendResponse) -> Option<&str> {
 /// the payment finishes. On-chain results are printed immediately.
 /// Success prints the full event, including the inputs needed for BOLT12 payer proofs.
 /// Failure prints the full event, including the failure reason.
-/// Exit codes: 0 succeeded, 2 failed, 3 timed out.
+/// Exit codes: 0 succeeded, 1 request or event stream error, 2 failed, 3 timed out.
 pub(crate) async fn pay_and_wait(
 	client: &LdkServerClient, request: UnifiedSendRequest, timeout: Option<Duration>,
 ) {
-	let mut events = client.subscribe_events().await.unwrap_or_else(|e| handle_error(e));
+	let mut events = client
+		.subscribe_payment_events()
+		.await
+		.unwrap_or_else(|e| handle_error(subscribe_error("payment events", e)));
 
-	let response = client.unified_send(request).await.unwrap_or_else(|e| handle_error(e));
+	let response = client
+		.unified_send(request)
+		.await
+		.unwrap_or_else(|e| handle_error(submit_error("Payment request", e)));
 
 	let Some(payment_id) = lightning_payment_id(&response).map(str::to_string) else {
 		handle_response_result::<_, UnifiedSendResponse>(Ok(response));
