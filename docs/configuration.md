@@ -137,9 +137,10 @@ The section accepts these fields:
 | `top_node_count` | Required for `"high_degree"`. No default. Start with `100`. | Sets the number of highly connected public nodes in the destination set. The strategy cycles through this set. The value must be greater than `0`. |
 | `max_hops` | Required for `"random_walk"`. No default. Start with `5`. | Sets the maximum number of hops in a random path. The value must be at least `2`. LDK Node changes values greater than `19` to `19`. |
 | `interval_secs` | Optional. The default is `10`. | Sets the number of seconds between probe attempts. LDK Node changes `0` to its minimum interval of 100 milliseconds. |
-| `max_locked_msat` | Optional. The default is `100000000` (100,000 satoshis). | Limits the total amount and pending fees of in-flight probes. The service skips a probe that exceeds the remaining limit. Built-in probes use 1,000,000 through 10,000,000 millisatoshis before routing fees. |
+| `max_locked_msat` | Optional. The default is `100000000` (100,000 satoshis). | Limits the total amount and pending fees of in-flight probes. The service skips a probe whose amount and routing fees exceed the remaining limit. By default, built-in probes use 1,000,000 through 10,000,000 millisatoshis before routing fees; see `min_amount_msat` and `max_amount_msat`. |
 | `diversity_penalty_msat` | Optional. The default is `0`. | Adds a virtual routing cost to recently probed channels. The service does not pay this amount. The cost decreases to zero over 24 hours and encourages different paths. This field only affects `"high_degree"`. |
 | `cooldown_secs` | Optional. The default is `3600`. | Sets the time before `"high_degree"` can select the same destination again. The strategy starts a new cycle immediately after it probes all destinations. |
+| `min_amount_msat`, `max_amount_msat` | Optional, but must be set together. The defaults are `1000000` and `10000000`. | Set the bounds each built-in probe's amount is uniformly drawn from, before routing fees. Larger amounts teach the scorer about liquidity for larger payments but lock more liquidity per probe, so size `max_locked_msat` accordingly. The minimum must not exceed the maximum. |
 
 ```toml
 [probing]

@@ -413,6 +413,12 @@ impl ConfigBuilder {
 			if let Some(cooldown_secs) = args.probing_cooldown_secs {
 				probing.cooldown_secs = Some(cooldown_secs);
 			}
+			if let Some(min_amount_msat) = args.probing_min_amount_msat {
+				probing.min_amount_msat = Some(min_amount_msat);
+			}
+			if let Some(max_amount_msat) = args.probing_max_amount_msat {
+				probing.max_amount_msat = Some(max_amount_msat);
+			}
 		}
 
 		if args.metrics_enabled {
@@ -919,6 +925,8 @@ struct ProbingTomlConfig {
 	max_locked_msat: Option<u64>,
 	diversity_penalty_msat: Option<u64>,
 	cooldown_secs: Option<u64>,
+	min_amount_msat: Option<u64>,
+	max_amount_msat: Option<u64>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -1045,6 +1053,8 @@ fn build_probing_config(config: Option<ProbingTomlConfig>) -> io::Result<Option<
 		max_locked_msat,
 		diversity_penalty_msat,
 		cooldown_secs,
+		min_amount_msat,
+		max_amount_msat,
 	} = config;
 
 	let strategy = strategy.ok_or_else(|| missing_field_err("probing.strategy"))?;
@@ -1104,6 +1114,23 @@ fn build_probing_config(config: Option<ProbingTomlConfig>) -> io::Result<Option<
 	}
 	if let Some(cooldown_secs) = cooldown_secs {
 		builder.cooldown(Duration::from_secs(cooldown_secs));
+	}
+	match (min_amount_msat, max_amount_msat) {
+		(Some(min_amount_msat), Some(max_amount_msat)) => {
+			builder.amount_range_msat(min_amount_msat, max_amount_msat).map_err(|_| {
+				io::Error::new(
+					io::ErrorKind::InvalidInput,
+					"`probing.min_amount_msat` must not exceed `probing.max_amount_msat`",
+				)
+			})?;
+		},
+		(None, None) => {},
+		_ => {
+			return Err(io::Error::new(
+				io::ErrorKind::InvalidInput,
+				"`probing.min_amount_msat` and `probing.max_amount_msat` must be set together",
+			));
+		},
 	}
 
 	Ok(Some(builder.build()))
@@ -1474,6 +1501,20 @@ pub struct ArgsConfig {
 
 	#[arg(
 		long,
+		env = "LDK_SERVER_PROBING_MIN_AMOUNT_MSAT",
+		help = "Lower bound in millisatoshis of the amount each background probe is drawn from. The upper bound must be set as well, here or in the config file."
+	)]
+	probing_min_amount_msat: Option<u64>,
+
+	#[arg(
+		long,
+		env = "LDK_SERVER_PROBING_MAX_AMOUNT_MSAT",
+		help = "Upper bound in millisatoshis of the amount each background probe is drawn from. The lower bound must be set as well, here or in the config file."
+	)]
+	probing_max_amount_msat: Option<u64>,
+
+	#[arg(
+		long,
 		env = "LDK_SERVER_METRICS_ENABLED",
 		help = "The option to enable the metrics endpoint. WARNING: This endpoint is unauthenticated."
 	)]
@@ -1537,6 +1578,8 @@ impl ArgsConfig {
 			|| self.probing_max_locked_msat.is_some()
 			|| self.probing_diversity_penalty_msat.is_some()
 			|| self.probing_cooldown_secs.is_some()
+			|| self.probing_min_amount_msat.is_some()
+			|| self.probing_max_amount_msat.is_some()
 	}
 }
 
@@ -1703,6 +1746,8 @@ mod tests {
 			probing_max_locked_msat: None,
 			probing_diversity_penalty_msat: None,
 			probing_cooldown_secs: None,
+			probing_min_amount_msat: None,
+			probing_max_amount_msat: None,
 			metrics_enabled: false,
 			poll_metrics_interval: None,
 			metrics_username: None,
@@ -1751,6 +1796,8 @@ mod tests {
 			probing_max_locked_msat: None,
 			probing_diversity_penalty_msat: None,
 			probing_cooldown_secs: None,
+			probing_min_amount_msat: None,
+			probing_max_amount_msat: None,
 			metrics_enabled: false,
 			poll_metrics_interval: None,
 			metrics_username: None,
@@ -3458,6 +3505,66 @@ mod tests {
 		assert_eq!(args_config.probing_max_locked_msat, Some(500_000));
 		assert_eq!(args_config.probing_diversity_penalty_msat, Some(250));
 		assert_eq!(args_config.probing_cooldown_secs, Some(1800));
+	}
+
+	#[test]
+	fn test_probing_amount_range() {
+		let with_range = |min_amount_msat, max_amount_msat| ProbingTomlConfig {
+			strategy: Some("random_walk".to_string()),
+			max_hops: Some(5),
+			min_amount_msat,
+			max_amount_msat,
+			..ProbingTomlConfig::default()
+		};
+		assert!(build_probing_config(Some(with_range(Some(1_000), Some(2_000))))
+			.unwrap()
+			.is_some());
+		assert!(build_probing_config(Some(with_range(Some(2_000), Some(2_000))))
+			.unwrap()
+			.is_some());
+
+		let inverted =
+			build_probing_config(Some(with_range(Some(2_001), Some(2_000)))).unwrap_err();
+		assert!(inverted.to_string().contains("must not exceed"));
+		for (min, max) in [(Some(1_000), None), (None, Some(2_000))] {
+			let partial = build_probing_config(Some(with_range(min, max))).unwrap_err();
+			assert!(partial.to_string().contains("must be set together"));
+		}
+
+		let args_config =
+			parse_args(&["--probing-min-amount-msat", "1000", "--probing-max-amount-msat", "2000"]);
+		assert_eq!(args_config.probing_min_amount_msat, Some(1_000));
+		assert_eq!(args_config.probing_max_amount_msat, Some(2_000));
+		assert!(args_config.has_probing_options());
+	}
+
+	#[test]
+	fn test_probing_amount_range_merges_toml_and_args() {
+		let file_name = "test_probing_amount_range_merges_toml_and_args.toml";
+		let probing =
+			|bound: &str| format!("[probing]\nstrategy = \"random_walk\"\nmax_hops = 5\n{}", bound);
+		let args = |flag: &str, value: &str| parse_args(&[flag, value]);
+		let load = |bound: &str, flag: &str, value: &str| {
+			load_node_toml_with_args(file_name, "", &probing(bound), args(flag, value))
+		};
+
+		// Either bound may come from the file while the other comes from an argument.
+		assert!(load("min_amount_msat = 1000", "--probing-max-amount-msat", "2000")
+			.unwrap()
+			.probing_config
+			.is_some());
+		assert!(load("max_amount_msat = 2000", "--probing-min-amount-msat", "1000")
+			.unwrap()
+			.probing_config
+			.is_some());
+
+		// The bounds are validated once all sources are merged.
+		let inverted = load("min_amount_msat = 3000", "--probing-max-amount-msat", "2000");
+		assert!(inverted.unwrap_err().to_string().contains("must not exceed"));
+		let inverted = load("max_amount_msat = 2000", "--probing-min-amount-msat", "3000");
+		assert!(inverted.unwrap_err().to_string().contains("must not exceed"));
+		let partial = load("", "--probing-min-amount-msat", "1000");
+		assert!(partial.unwrap_err().to_string().contains("must be set together"));
 	}
 
 	fn load_node_toml_with_args(

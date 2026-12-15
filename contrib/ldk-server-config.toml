@@ -42,11 +42,15 @@ alias = "ldk_server"                          # Lightning node alias
 # max_hops must be at least 2. LDK Node changes values greater than 19 to 19.
 #max_hops = 5                                  # Required for "random_walk". No default. Start with 5.
 #interval_secs = 10                            # Time between probe attempts (default: 10 seconds)
-# Built-in probes use at least 1000000 msat before routing fees. Lower limits prevent all probes.
+# A probe is skipped when its amount and routing fees exceed the remaining limit. By default,
+# built-in probes use 1000000 to 10000000 msat before routing fees.
 #max_locked_msat = 100000000                   # Maximum total in-flight probe liquidity (default: 100k sats)
 # This virtual scorer cost is not paid. It decreases to zero over 24 hours.
 #diversity_penalty_msat = 250                  # Optional. Only affects "high_degree".
 #cooldown_secs = 3600                          # Node re-probe cooldown for "high_degree" (default: 1 hour)
+# Bounds each built-in probe's amount is drawn from. Set both or neither. Size max_locked_msat accordingly.
+#min_amount_msat = 1000000                     # Default: 1k sats
+#max_amount_msat = 10000000                    # Default: 10k sats
 
 # Storage settings
 [storage.disk]
