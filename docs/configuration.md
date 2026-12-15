@@ -207,13 +207,12 @@ You must configure **exactly one** of the following sections:
   Required for production deployments. Optionally set `rest_address` to source
   block/header/tx data from Bitcoin Core's REST interface instead of RPC; RPC is still used
   for calls REST doesn't support (e.g. transaction broadcast). `rest_address` is normally
-  the same host:port as `rpc_address`.
-- **`[electrum]`** - Electrum server. Lighter weight, but relies on a trusted third-party
-  server for chain data.
+  the same host:port as `rpc_address`. The server only starts once it has fetched the current
+  chain tip, so Bitcoin Core must be reachable at every startup.
 - **`[esplora]`** - Esplora HTTP API. Convenient for quick testing with a public block
   explorer (e.g., mempool.space), but not recommended for production use.
 
-> **Warning:** When using Electrum or Esplora, LDK cannot verify Lightning gossip messages
+> **Warning:** When using Esplora, LDK cannot verify Lightning gossip messages
 > against the blockchain. This means a malicious peer could flood your node with fake channel
 > announcements, consuming memory and disk. If your node is publicly reachable, use bitcoind.
 
@@ -234,6 +233,9 @@ accepted. Setting it to `true` is generally necessary for JIT channels to be usa
 the funding transaction confirms. Each entry must name a distinct `node_pubkey` as duplicates
 are rejected at startup.
 
+On a 0-confirmation channel, a splice the counterparty contributes funds to requires six
+confirmations before it locks, unless that counterparty is an LSP with `trust_peer_0conf = true`.
+
 ### `[liquidity.lsps2_service]`
 
 > Requires building with `--features experimental-lsps2-support`.
@@ -242,6 +244,9 @@ are rejected at startup.
 Configures the node to act as an LSPS2 liquidity service provider, opening JIT channels on
 behalf of clients. This involves setting fee parameters (opening fee, minimum fee, overprovisioning
 ratio), channel lifetime guarantees, payment size limits, and the trust model.
+
+A JIT channel open fails if the client's `to_self_delay` exceeds `max_client_to_self_delay`.
+LDK-based clients use 144 blocks by default, so a lower value prevents JIT opens to them.
 
 The `client_trusts_lsp` flag controls when the funding transaction is broadcast: when enabled,
 the LSP delays broadcasting until the client has claimed enough HTLC parts to cover the
@@ -255,7 +260,7 @@ Basic Auth. See [Operations](operations.md) for scrape configuration.
 ### `[tor]`
 
 SOCKS proxy address for outbound Tor connections. **Only connections to OnionV3 peers** are
-routed through the proxy, other connections (IPv4 peers, Electrum servers, Esplora endpoints)
+routed through the proxy, other connections (IPv4 peers, Esplora endpoints)
 are not proxied. This does not set up inbound connections, to make your node reachable as a
 hidden service, you need to configure Tor separately. See the [Tor guide](tor.md) for the
 full setup.

@@ -2046,10 +2046,8 @@ async fn forwarded_payment_event_and_history(tracking_mode: &str) {
 	let description = ldk_node::lightning_invoice::Bolt11InvoiceDescription::Direct(
 		ldk_node::lightning_invoice::Description::new("test jit".to_string()).unwrap(),
 	);
-	let jit_invoice = node_c
-		.bolt11_payment()
-		.receive_via_jit_channel(100_000_000, &description, 3600, None)
-		.unwrap();
+	let jit_invoice =
+		node_c.bolt11_payment().receive_via_jit_channel(100_000_000, &description, 3600).unwrap();
 
 	let sent_at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
 	// A pays the JIT invoice (routes through B)
@@ -2230,11 +2228,6 @@ async fn forwarded_payment_event_and_history(tracking_mode: &str) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn test_hodl_invoice_claim() {
-	enum InvalidClaim {
-		WrongPreimage,
-		InsufficientAmount,
-	}
-
 	let bitcoind = TestBitcoind::new();
 	let server_a = LdkServerHandle::start(&bitcoind).await;
 	let server_b = LdkServerHandle::start(&bitcoind).await;
@@ -2244,15 +2237,10 @@ async fn test_hodl_invoice_claim() {
 
 	setup_funded_channel(&bitcoind, &server_a, &server_b, 100_000).await;
 
-	// Test optional amount verification and rejected claim inputs.
-	let test_cases = [
-		([42u8; 32], Some("10000000msat"), None),
-		([44u8; 32], None, None),
-		([45u8; 32], Some("10000000msat"), Some(InvalidClaim::WrongPreimage)),
-		([46u8; 32], Some("10000000msat"), Some(InvalidClaim::InsufficientAmount)),
-	];
+	// Test a plain claim and a claim that follows a rejected wrong preimage.
+	let test_cases = [([42u8; 32], false), ([45u8; 32], true)];
 
-	for (preimage_bytes, amount, invalid_claim) in &test_cases {
+	for (preimage_bytes, try_wrong_preimage) in &test_cases {
 		let preimage_hex = preimage_bytes.to_lower_hex_string();
 		let payment_hash_hex =
 			sha256::Hash::hash(preimage_bytes).to_byte_array().to_lower_hex_string();
@@ -2284,18 +2272,14 @@ async fn test_hodl_invoice_claim() {
 		assert!(claimable_event.claim_deadline.is_some());
 		assert!(!claimable_event.payment_id.is_empty());
 
-		if let Some(invalid_claim) = invalid_claim {
-			let invalid_preimage = [99u8; 32].to_lower_hex_string();
-			let (attempted_preimage, attempted_amount) = match invalid_claim {
-				InvalidClaim::WrongPreimage => (&invalid_preimage, Some(10_000_000)),
-				InvalidClaim::InsufficientAmount => (&preimage_hex, Some(9_999_999)),
-			};
+		assert_eq!(claimable_event.claimable_amount_msat, 10_000_000);
+
+		if *try_wrong_preimage {
 			let error = server_b
 				.client()
 				.bolt11_claim_for_id(Bolt11ClaimForIdRequest {
 					payment_id: claimable_event.payment_id.clone(),
-					claimable_amount_msat: attempted_amount,
-					preimage: attempted_preimage.clone(),
+					preimage: [99u8; 32].to_lower_hex_string(),
 				})
 				.await
 				.unwrap_err();
@@ -2303,12 +2287,7 @@ async fn test_hodl_invoice_claim() {
 		}
 
 		// Claim the payment on B
-		let mut args: Vec<&str> =
-			vec!["bolt11-claim-for-id", &claimable_event.payment_id, &preimage_hex];
-		if let Some(amt) = amount {
-			args.extend(["-c", amt]);
-		}
-		run_cli(&server_b, &args);
+		run_cli(&server_b, &["bolt11-claim-for-id", &claimable_event.payment_id, &preimage_hex]);
 
 		// Wait for PaymentSuccessful on A after claim (drain other events)
 		let successful =
@@ -2477,15 +2456,26 @@ async fn test_jit_hodl_invoice_claim() {
 	assert!(claimable_event.claim_deadline.is_some());
 	assert!(!claimable_event.payment_id.is_empty());
 
+	// Before claiming, both the event and the pending payment report the amount net of the
+	// LSP's 1% opening fee.
+	assert_eq!(claimable_event.claimable_amount_msat, 99_000_000);
+	let pending = server_c
+		.client()
+		.get_payment_details(GetPaymentDetailsRequest {
+			payment_id: claimable_event.payment_id.clone(),
+		})
+		.await
+		.unwrap()
+		.payment
+		.unwrap();
+	assert_eq!(pending.amount_msat, Some(99_000_000));
+	let Some(payment_kind::Kind::Bolt11(bolt11)) = pending.kind.unwrap().kind else {
+		panic!("expected a BOLT11 payment");
+	};
+	assert_eq!(bolt11.counterparty_skimmed_fee_msat, Some(1_000_000));
+
 	// Claim the payment on C
-	let claimable_amount = format!("{}msat", claimable_event.claimable_amount_msat);
-	let args: Vec<&str> = vec![
-		"bolt11-claim-for-id",
-		&claimable_event.payment_id,
-		&preimage_hex_1,
-		"-c",
-		&claimable_amount,
-	];
+	let args: Vec<&str> = vec!["bolt11-claim-for-id", &claimable_event.payment_id, &preimage_hex_1];
 
 	run_cli(&server_c, &args);
 

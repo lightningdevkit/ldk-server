@@ -270,7 +270,8 @@ pub struct PaymentClaimable {
 	#[prost(uint32, optional, tag = "4")]
 	pub claim_deadline: ::core::option::Option<u32>,
 	/// The amount in millisatoshis that is claimable. Validate this against the amount you expect
-	/// before calling Bolt11ClaimForId, and pass this value as its claimable_amount_msat.
+	/// before calling Bolt11ClaimForId, as claiming approves this amount. For a payment received
+	/// via a JIT channel, this is net of the fee withheld by the LSP.
 	#[prost(uint64, tag = "5")]
 	pub claimable_amount_msat: u64,
 }

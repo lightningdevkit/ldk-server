@@ -101,6 +101,7 @@ impl From<NodeError> for LdkServerError {
 			| NodeError::InvalidBlindedPaths
 			| NodeError::InvalidPayerProof
 			| NodeError::PayerProofCreationFailed
+			| NodeError::MessageSigningFailed
 			| NodeError::AsyncPaymentServicesDisabled => {
 				(error.to_string(), LdkServerErrorCode::InvalidRequestError)
 			},

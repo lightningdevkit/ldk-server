@@ -116,10 +116,11 @@ pub struct Onchain {
 	/// The confirmation status of this payment.
 	#[prost(message, optional, tag = "2")]
 	pub status: ::core::option::Option<ConfirmationStatus>,
-	/// The classification of this transaction, as reported by LDK when it was broadcast.
+	/// The classification of this transaction, written when the transaction is observed.
 	///
 	/// Unset for plain on-chain sends, and for payments recorded before this classification was
-	/// tracked.
+	/// tracked. It may also be unset for a channel transaction that could not be classified,
+	/// e.g., one of a channel that resolved long before the transaction was first observed.
 	#[prost(message, optional, tag = "3")]
 	pub tx_type: ::core::option::Option<TransactionType>,
 }

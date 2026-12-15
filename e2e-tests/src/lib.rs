@@ -168,9 +168,6 @@ pub enum ChainSource {
 		rpc_password: String,
 		rest_address: Option<String>,
 	},
-	Electrum {
-		server_url: String,
-	},
 	Esplora {
 		server_url: String,
 	},
@@ -189,9 +186,6 @@ impl ChainSource {
 					toml.push_str(&format!("\nrest_address = \"{}\"", rest_address));
 				}
 				toml
-			},
-			ChainSource::Electrum { server_url } => {
-				format!("[electrum]\nserver_url = \"{}\"", server_url)
 			},
 			ChainSource::Esplora { server_url } => {
 				format!("[esplora]\nserver_url = \"{}\"", server_url)

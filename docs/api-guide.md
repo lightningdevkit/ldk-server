@@ -421,15 +421,14 @@ Hodl invoices allow you to inspect and conditionally accept incoming payments:
    the same invoice more than once. Each payment has a separate event and payment ID.
 4. **Decide before `claim_deadline`:**
     - **Accept an expected payment:** Check the event's `claimable_amount_msat` against the amount
-      you expect. Call `Bolt11ClaimForId` with its payment ID, preimage, and the event's claimable
-      amount.
+      you expect. For an invoice received via a JIT channel, this amount is net of the fee the
+      LSP withheld for opening the channel, so compare it against what you expect to receive
+      after that fee. Call `Bolt11ClaimForId` with its payment ID and preimage.
     - **Reject an unexpected payment:** Call `Bolt11FailForId` with its payment ID. Reject duplicate
       and late payments instead of ignoring or claiming them.
 
-The claim request's optional amount is passed to LDK Node for a lower-bound check against its
-stored payment amount, less any skimmed fee. It is not an exact amount check or a request to claim
-that many millisatoshis. A larger supplied amount passes this check; omitting it skips the check.
-Always validate the event's amount before you claim the payment.
+Calling `Bolt11ClaimForId` approves claiming the payment reported by the event. The server does not
+check the amount for you, so always validate the event's amount before you claim the payment.
 
 The payment is held in a pending state until you claim it, fail it, or its `claim_deadline` is
 reached. `PaymentClaimable` notifications are best-effort and are not replayed. If you miss the

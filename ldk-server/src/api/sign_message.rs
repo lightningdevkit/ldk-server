@@ -17,7 +17,7 @@ use crate::service::Context;
 pub(crate) async fn handle_sign_message_request(
 	context: Arc<Context>, request: SignMessageRequest,
 ) -> Result<SignMessageResponse, LdkServerError> {
-	let signature = context.node.sign_message(&request.message);
+	let signature = context.node.sign_message(&request.message)?;
 
 	let response = SignMessageResponse { signature };
 	Ok(response)

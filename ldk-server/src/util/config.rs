@@ -129,10 +129,6 @@ pub enum ChainSource {
 		rest_port: Option<u16>,
 		wallet_rescan_from_height: Option<u32>,
 	},
-	Electrum {
-		server_url: String,
-		force_wallet_full_scan: bool,
-	},
 	Esplora {
 		server_url: String,
 		force_wallet_full_scan: bool,
@@ -155,7 +151,6 @@ struct ConfigBuilder {
 	grpc_service_address: Option<String>,
 	storage_dir_path: Option<String>,
 	ldk_node_postgres: Option<PostgresStorageConfig>,
-	electrum_url: Option<String>,
 	esplora_url: Option<String>,
 	bitcoind_rpc_address: Option<String>,
 	bitcoind_rpc_user: Option<String>,
@@ -226,10 +221,6 @@ impl ConfigBuilder {
 				bitcoind.rpc_password.or(self.bitcoind_rpc_password.clone());
 			self.bitcoind_rest_address =
 				bitcoind.rest_address.or(self.bitcoind_rest_address.clone());
-		}
-
-		if let Some(electrum) = toml.electrum {
-			self.electrum_url = Some(electrum.server_url);
 		}
 
 		if let Some(esplora) = toml.esplora {
@@ -500,10 +491,9 @@ impl ConfigBuilder {
 			|| self.bitcoind_rpc_user.is_some()
 			|| self.bitcoind_rpc_password.is_some()
 			|| self.bitcoind_rest_address.is_some();
-		let electrum_configured = self.electrum_url.is_some();
 		let esplora_configured = self.esplora_url.is_some();
 
-		let configured_sources_count = [rpc_configured, electrum_configured, esplora_configured]
+		let configured_sources_count = [rpc_configured, esplora_configured]
 			.iter()
 			.filter(|&&is_configured| is_configured)
 			.count();
@@ -519,7 +509,7 @@ impl ConfigBuilder {
 			if self.force_wallet_full_scan {
 				return Err(io::Error::new(
 					io::ErrorKind::InvalidInput,
-					"`--force-wallet-full-scan` requires the Electrum or Esplora chain source.",
+					"`--force-wallet-full-scan` requires the Esplora chain source.",
 				));
 			}
 
@@ -550,17 +540,6 @@ impl ConfigBuilder {
 				rest_port,
 				wallet_rescan_from_height: self.rescan_from_height,
 			}
-		} else if let Some(url) = self.electrum_url {
-			if self.rescan_from_height.is_some() {
-				return Err(io::Error::new(
-					io::ErrorKind::InvalidInput,
-					"`--rescan-from-height` requires the bitcoind RPC chain source.",
-				));
-			}
-			ChainSource::Electrum {
-				server_url: url,
-				force_wallet_full_scan: self.force_wallet_full_scan,
-			}
 		} else if let Some(url) = self.esplora_url {
 			if self.rescan_from_height.is_some() {
 				return Err(io::Error::new(
@@ -575,7 +554,7 @@ impl ConfigBuilder {
 		} else {
 			return Err(io::Error::new(
 				io::ErrorKind::InvalidInput,
-				"No valid Chain Source configured. Provide Bitcoind, Electrum, or Esplora details.",
+				"No valid Chain Source configured. Provide Bitcoind or Esplora details.",
 			));
 		};
 
@@ -776,7 +755,6 @@ pub struct TomlConfig {
 	node: Option<NodeConfig>,
 	storage: Option<StorageConfig>,
 	bitcoind: Option<BitcoindConfig>,
-	electrum: Option<ElectrumConfig>,
 	esplora: Option<EsploraConfig>,
 	liquidity: Option<LiquidityConfig>,
 	log: Option<LogConfig>,
@@ -835,12 +813,6 @@ struct BitcoindConfig {
 	/// RPC (RPC is still used for calls REST doesn't support, e.g. transaction broadcast).
 	/// This is normally the same host:port as `rpc_address`.
 	rest_address: Option<String>,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct ElectrumConfig {
-	server_url: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -1293,7 +1265,7 @@ pub struct ArgsConfig {
 	#[arg(
 		long,
 		env = "LDK_SERVER_FORCE_WALLET_FULL_SCAN",
-		help = "Force wallet full scans until one succeeds. Only supported with Electrum and Esplora chain sources."
+		help = "Force wallet full scans until one succeeds. Only supported with the Esplora chain source."
 	)]
 	force_wallet_full_scan: bool,
 
@@ -1450,7 +1422,7 @@ pub struct ArgsConfig {
 	#[arg(
 		long,
 		env = "LDK_SERVER_TOR_PROXY_ADDRESS",
-		help = "Tor daemon SOCKS proxy address. Only connections to OnionV3 peers will be made via this proxy; other connections (IPv4 peers, Electrum server) will not be routed over Tor."
+		help = "Tor daemon SOCKS proxy address. Only connections to OnionV3 peers will be made via this proxy; other connections (IPv4 peers, chain data sources) will not be routed over Tor."
 	)]
 	tor_proxy_address: Option<String>,
 }
@@ -1824,61 +1796,6 @@ mod tests {
 		);
 		assert_eq!(config.metrics_enabled, expected.metrics_enabled);
 		assert_eq!(config.tor_config, expected.tor_config);
-		// Test case where only electrum is set
-
-		let toml_config = r#"
-			[node]
-			network = "regtest"
-			listening_addresses = ["localhost:3001"]
-			announcement_addresses = ["54.3.7.81:3001"]
-			grpc_service_address = "127.0.0.1:3002"
-			alias = "LDK Server"
-			pathfinding_scores_source_url = "https://example.com/"
-
-			[tls]
-			cert_path = "/path/to/tls.crt"
-			key_path = "/path/to/tls.key"
-			hosts = ["example.com", "ldk-server.local"]
-
-			[storage.disk]
-			dir_path = "/tmp"
-
-			[log]
-			level = "Trace"
-			file = "/var/log/ldk-server.log"
-
-			[electrum]
-			server_url = "ssl://electrum.blockstream.info:50002"
-
-			[[liquidity.lsps_client]]
-			node_pubkey = "0217890e3aad8d35bc054f43acc00084b25229ecff0ab68debd82883ad65ee8266"
-			address = "127.0.0.1:39735"
-			trust_peer_0conf = true
-
-			[liquidity.lsps2_service]
-			advertise_service = false
-			channel_opening_fee_ppm = 1000            # 0.1% fee
-			channel_over_provisioning_ppm = 500000    # 50% extra capacity
-			min_channel_opening_fee_msat = 10000000   # 10,000 satoshis
-			min_channel_lifetime = 4320               # ~30 days
-			max_client_to_self_delay = 1440           # ~10 days
-			min_payment_size_msat = 10000000          # 10,000 satoshis
-			max_payment_size_msat = 25000000000       # 0.25 BTC
-			client_trusts_lsp = true
-			disable_client_reserve = false
-			"#;
-
-		fs::write(storage_path.join(config_file_name), toml_config).unwrap();
-		let config = load_config(&args_config).unwrap();
-
-		let ChainSource::Electrum { server_url, force_wallet_full_scan } = config.chain_source
-		else {
-			panic!("unexpected chain source");
-		};
-
-		assert_eq!(server_url, "ssl://electrum.blockstream.info:50002");
-		assert!(!force_wallet_full_scan);
-
 		// Test case where only bitcoind is set
 
 		let toml_config = r#"
@@ -3635,39 +3552,24 @@ mod tests {
 
 	#[test]
 	fn test_rescan_from_height_rejects_non_bitcoind_chain_sources() {
-		for (config_file_name, chain_config) in [
-			(
-				"test_rescan_from_height_rejects_electrum.toml",
-				r#"
-				[node]
-				network = "regtest"
+		let config_file_name = "test_rescan_from_height_rejects_esplora.toml";
+		let chain_config = r#"
+			[node]
+			network = "regtest"
 
-				[electrum]
-				server_url = "ssl://electrum.blockstream.info:50002"
-				"#,
-			),
-			(
-				"test_rescan_from_height_rejects_esplora.toml",
-				r#"
-				[node]
-				network = "regtest"
+			[esplora]
+			server_url = "https://mempool.space/api"
+			"#;
+		let storage_path = std::env::temp_dir();
+		fs::write(storage_path.join(config_file_name), chain_config).unwrap();
+		let mut args_config = empty_args_config();
+		args_config.config_file =
+			Some(storage_path.join(config_file_name).to_string_lossy().to_string());
+		args_config.rescan_from_height = Some(144);
 
-				[esplora]
-				server_url = "https://mempool.space/api"
-				"#,
-			),
-		] {
-			let storage_path = std::env::temp_dir();
-			fs::write(storage_path.join(config_file_name), chain_config).unwrap();
-			let mut args_config = empty_args_config();
-			args_config.config_file =
-				Some(storage_path.join(config_file_name).to_string_lossy().to_string());
-			args_config.rescan_from_height = Some(144);
-
-			let err = load_config(&args_config).unwrap_err();
-			assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
-			assert!(err.to_string().contains("--rescan-from-height"));
-		}
+		let err = load_config(&args_config).unwrap_err();
+		assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+		assert!(err.to_string().contains("--rescan-from-height"));
 	}
 
 	#[test]
@@ -3679,48 +3581,31 @@ mod tests {
 	}
 
 	#[test]
-	fn test_force_wallet_full_scan_configures_electrum_and_esplora() {
-		for (config_file_name, chain_config) in [
-			(
-				"test_force_wallet_full_scan_electrum.toml",
-				r#"
-				[node]
-				network = "regtest"
+	fn test_force_wallet_full_scan_configures_esplora() {
+		let config_file_name = "test_force_wallet_full_scan_esplora.toml";
+		let chain_config = format!(
+			r#"
+			[node]
+			network = "regtest"
 
-				[electrum]
-				server_url = "ssl://electrum.blockstream.info:50002"
-				"#,
-			),
-			(
-				"test_force_wallet_full_scan_esplora.toml",
-				r#"
-				[node]
-				network = "regtest"
+			[esplora]
+			server_url = "https://mempool.space/api"
+			{}"#,
+			lsps2_service_config_for_feature()
+		);
+		let storage_path = std::env::temp_dir();
+		fs::write(storage_path.join(config_file_name), chain_config).unwrap();
+		let mut args_config = empty_args_config();
+		args_config.config_file =
+			Some(storage_path.join(config_file_name).to_string_lossy().to_string());
+		args_config.force_wallet_full_scan = true;
 
-				[esplora]
-				server_url = "https://mempool.space/api"
-				"#,
-			),
-		] {
-			let storage_path = std::env::temp_dir();
-			let chain_config = format!("{}{}", chain_config, lsps2_service_config_for_feature());
-			fs::write(storage_path.join(config_file_name), chain_config).unwrap();
-			let mut args_config = empty_args_config();
-			args_config.config_file =
-				Some(storage_path.join(config_file_name).to_string_lossy().to_string());
-			args_config.force_wallet_full_scan = true;
+		let config = load_config(&args_config).unwrap();
+		let ChainSource::Esplora { force_wallet_full_scan, .. } = config.chain_source else {
+			panic!("unexpected chain source");
+		};
 
-			let config = load_config(&args_config).unwrap();
-			let force_wallet_full_scan = match config.chain_source {
-				ChainSource::Electrum { force_wallet_full_scan, .. }
-				| ChainSource::Esplora { force_wallet_full_scan, .. } => force_wallet_full_scan,
-				ChainSource::Rpc { .. } => {
-					panic!("unexpected chain source")
-				},
-			};
-
-			assert!(force_wallet_full_scan);
-		}
+		assert!(force_wallet_full_scan);
 	}
 
 	#[test]

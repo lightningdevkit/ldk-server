@@ -278,6 +278,8 @@ pub struct Bolt11ReceiveForHashResponse {
 	pub invoice: ::prost::alloc::string::String,
 }
 /// Manually claim a payment for a given payment ID with the corresponding preimage.
+/// Calling this approves claiming the payment reported by the `PaymentClaimable` event. Validate
+/// the event's `claimable_amount_msat` against the expected amount before claiming.
 /// This should be used to claim payments created via `Bolt11ReceiveForHash`, `Bolt11ReceiveViaJitChannelForHash` or `Bolt11ReceiveVariableAmountViaJitChannelForHash`.
 /// See more: <https://docs.rs/ldk-node/latest/ldk_node/payment/struct.Bolt11Payment.html#method.claim_for_id>
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -289,13 +291,6 @@ pub struct Bolt11ClaimForIdRequest {
 	/// The hex-encoded 32-byte payment ID from `PaymentClaimable`.
 	#[prost(string, tag = "1")]
 	pub payment_id: ::prost::alloc::string::String,
-	/// The claimable amount in millisatoshis from the PaymentClaimable event.
-	/// LDK Node rejects a value below its stored payment amount, less any skimmed fee.
-	/// A larger value passes this check. This is not an exact amount check or a request
-	/// to claim that many millisatoshis. Validate the event's amount before claiming.
-	/// If not provided, skips this amount check.
-	#[prost(uint64, optional, tag = "2")]
-	pub claimable_amount_msat: ::core::option::Option<u64>,
 	/// The hex-encoded 32-byte payment preimage.
 	#[prost(string, tag = "3")]
 	pub preimage: ::prost::alloc::string::String,
@@ -346,9 +341,6 @@ pub struct Bolt11ReceiveViaJitChannelRequest {
 	/// Invoice expiry time in seconds.
 	#[prost(uint32, tag = "3")]
 	pub expiry_secs: u32,
-	/// Optional upper bound for the total fee an LSP may deduct when opening the JIT channel.
-	#[prost(uint64, optional, tag = "4")]
-	pub max_total_lsp_fee_limit_msat: ::core::option::Option<u64>,
 }
 /// The response for the `Bolt11ReceiveViaJitChannel` RPC. On failure, a gRPC error status is returned.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -377,10 +369,6 @@ pub struct Bolt11ReceiveVariableAmountViaJitChannelRequest {
 	/// Invoice expiry time in seconds.
 	#[prost(uint32, tag = "2")]
 	pub expiry_secs: u32,
-	/// Optional upper bound for the proportional fee, in parts-per-million millisatoshis, that an
-	/// LSP may deduct when opening the JIT channel.
-	#[prost(uint64, optional, tag = "3")]
-	pub max_proportional_lsp_fee_limit_ppm_msat: ::core::option::Option<u64>,
 }
 /// The response for the `Bolt11ReceiveVariableAmountViaJitChannel` RPC. On failure, a gRPC error status is returned.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -415,9 +403,6 @@ pub struct Bolt11ReceiveViaJitChannelForHashRequest {
 	/// Invoice expiry time in seconds.
 	#[prost(uint32, tag = "3")]
 	pub expiry_secs: u32,
-	/// Optional upper bound for the total fee an LSP may deduct when opening the JIT channel.
-	#[prost(uint64, optional, tag = "4")]
-	pub max_total_lsp_fee_limit_msat: ::core::option::Option<u64>,
 	/// The hex-encoded 32-byte payment hash to use for the invoice.
 	/// Use a new payment hash for each invoice. Reuse is unsafe and can cause loss of funds.
 	#[prost(string, tag = "5")]
@@ -453,10 +438,6 @@ pub struct Bolt11ReceiveVariableAmountViaJitChannelForHashRequest {
 	/// Invoice expiry time in seconds.
 	#[prost(uint32, tag = "2")]
 	pub expiry_secs: u32,
-	/// Optional upper bound for the proportional fee, in parts-per-million millisatoshis, that an
-	/// LSP may deduct when opening the JIT channel.
-	#[prost(uint64, optional, tag = "3")]
-	pub max_proportional_lsp_fee_limit_ppm_msat: ::core::option::Option<u64>,
 	/// The hex-encoded 32-byte payment hash to use for the invoice.
 	/// Use a new payment hash for each invoice. Reuse is unsafe and can cause loss of funds.
 	#[prost(string, tag = "4")]
@@ -1370,6 +1351,9 @@ pub struct GetBalancesResponse {
 	/// The currently spendable balance of our on-chain wallet.
 	///
 	/// This includes any sufficiently confirmed funds, minus `total_anchor_channels_reserve_sats`.
+	/// Wallet outputs selected as inputs of a channel funding or splice transaction that has yet
+	/// to confirm are excluded, but remain part of `total_onchain_balance_sats` until a wallet
+	/// sync sees that transaction.
 	#[prost(uint64, tag = "2")]
 	pub spendable_onchain_balance_sats: u64,
 	/// The share of our total balance that we retain as an emergency reserve to (hopefully) be
