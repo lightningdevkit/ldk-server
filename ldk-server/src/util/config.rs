@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
 
-use clap::Parser;
+use clap::parser::ValueSource;
+use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
 use ldk_node::bitcoin::secp256k1::PublicKey;
 use ldk_node::bitcoin::Network;
 use ldk_node::config::{
@@ -21,6 +22,7 @@ use ldk_node::config::{
 	HumanReadableNamesConfig,
 };
 use ldk_node::lightning::ln::msgs::SocketAddress;
+use ldk_node::lightning::ln::outbound_payment::Retry;
 use ldk_node::lightning::routing::gossip::NodeAlias;
 use ldk_node::liquidity::LSPS2ServiceConfig;
 use ldk_node::probing::{ProbingConfig, ProbingConfigBuilder};
@@ -87,6 +89,7 @@ pub struct Config {
 	pub metrics_password: Option<String>,
 	pub tor_config: Option<TorConfig>,
 	pub hrn_config: HumanReadableNamesConfig,
+	pub payment_retry_strategy: Option<Retry>,
 	pub lsps2_max_total_lsp_fee_limit_msat: Option<u64>,
 }
 
@@ -179,6 +182,8 @@ struct ConfigBuilder {
 	metrics_password: Option<String>,
 	tor_proxy_address: Option<String>,
 	hrn: Option<HrnTomlConfig>,
+	payment_retry_timeout_secs: Option<u64>,
+	payment_retry_attempts: Option<u32>,
 }
 
 impl ConfigBuilder {
@@ -204,6 +209,10 @@ impl ConfigBuilder {
 				.forwarded_payment_tracking_mode
 				.or(self.forwarded_payment_tracking_mode.clone());
 			self.rgs_server_url = node.rgs_server_url.or(self.rgs_server_url.clone());
+			self.payment_retry_timeout_secs =
+				node.payment_retry_timeout_secs.or(self.payment_retry_timeout_secs);
+			self.payment_retry_attempts =
+				node.payment_retry_attempts.or(self.payment_retry_attempts);
 		}
 
 		if let Some(storage) = toml.storage {
@@ -358,6 +367,14 @@ impl ConfigBuilder {
 
 		if let Some(mode) = &args.node_forwarded_payment_tracking_mode {
 			self.forwarded_payment_tracking_mode = Some(mode.clone());
+		}
+
+		// The two options select one strategy, so either argument replaces both file values.
+		if args.node_payment_retry_timeout_secs.is_some()
+			|| args.node_payment_retry_attempts.is_some()
+		{
+			self.payment_retry_timeout_secs = args.node_payment_retry_timeout_secs;
+			self.payment_retry_attempts = args.node_payment_retry_attempts;
 		}
 
 		if args.has_probing_options() {
@@ -715,6 +732,21 @@ impl ConfigBuilder {
 			None => HumanReadableNamesConfig::default(),
 		};
 
+		let payment_retry_strategy =
+			match (self.payment_retry_timeout_secs, self.payment_retry_attempts) {
+				(Some(_), Some(_)) => {
+					return Err(io::Error::new(
+						io::ErrorKind::InvalidInput,
+						"Only one of `node.payment_retry_timeout_secs` and `node.payment_retry_attempts` can be set",
+					));
+				},
+				(Some(timeout_secs), None) => {
+					Some(Retry::Timeout(Duration::from_secs(timeout_secs)))
+				},
+				(None, Some(attempts)) => Some(Retry::Attempts(attempts)),
+				(None, None) => None,
+			};
+
 		Ok(Config {
 			network,
 			listening_addrs,
@@ -748,6 +780,7 @@ impl ConfigBuilder {
 			metrics_password,
 			tor_config: tor_proxy_address.map(|proxy_address| TorConfig { proxy_address }),
 			hrn_config,
+			payment_retry_strategy,
 			lsps2_max_total_lsp_fee_limit_msat,
 		})
 	}
@@ -784,6 +817,8 @@ struct NodeConfig {
 	anchor_per_channel_reserve_sats: Option<u64>,
 	forwarded_payment_tracking_mode: Option<String>,
 	rgs_server_url: Option<String>,
+	payment_retry_timeout_secs: Option<u64>,
+	payment_retry_attempts: Option<u32>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -1349,6 +1384,20 @@ pub struct ArgsConfig {
 
 	#[arg(
 		long,
+		env = "LDK_SERVER_NODE_PAYMENT_RETRY_TIMEOUT_SECS",
+		help = "Retry failed outbound payments until this many seconds have passed. Replaces any retry strategy set in the config file, and as a flag also one set in the environment. Cannot be set together with the retry attempts from the same source."
+	)]
+	node_payment_retry_timeout_secs: Option<u64>,
+
+	#[arg(
+		long,
+		env = "LDK_SERVER_NODE_PAYMENT_RETRY_ATTEMPTS",
+		help = "Retry failed outbound payments at most this many times. Replaces any retry strategy set in the config file, and as a flag also one set in the environment. Cannot be set together with the retry timeout from the same source."
+	)]
+	node_payment_retry_attempts: Option<u32>,
+
+	#[arg(
+		long,
 		env = "LDK_SERVER_PROBING_STRATEGY",
 		help = "Enable background probing with `high_degree` or `random_walk`."
 	)]
@@ -1434,6 +1483,25 @@ pub struct ArgsConfig {
 }
 
 impl ArgsConfig {
+	/// Parses the command line and environment, exiting with a usage error if they are invalid.
+	pub fn parse_args() -> Self {
+		Self::from_matches(&Self::command().get_matches()).unwrap_or_else(|e| e.exit())
+	}
+
+	fn from_matches(matches: &ArgMatches) -> Result<Self, clap::Error> {
+		let mut args = Self::from_arg_matches(matches)?;
+
+		// The two retry options select one strategy, so a flag for one of them takes precedence
+		// over an environment variable for the other.
+		let is_flag = |option| matches.value_source(option) == Some(ValueSource::CommandLine);
+		match (is_flag("node_payment_retry_timeout_secs"), is_flag("node_payment_retry_attempts")) {
+			(true, false) => args.node_payment_retry_attempts = None,
+			(false, true) => args.node_payment_retry_timeout_secs = None,
+			_ => {},
+		}
+		Ok(args)
+	}
+
 	fn has_probing_options(&self) -> bool {
 		self.probing_strategy.is_some()
 			|| self.probing_top_node_count.is_some()
@@ -1510,6 +1578,7 @@ fn parse_host_port(addr: &str) -> io::Result<(String, u16)> {
 mod tests {
 	use std::fs;
 	use std::str::FromStr;
+	use std::sync::atomic::{AtomicUsize, Ordering};
 
 	use clap::Parser;
 	use ldk_node::bitcoin::secp256k1::PublicKey;
@@ -1597,6 +1666,8 @@ mod tests {
 			node_enable_zero_fee_commitments: Some(false),
 			node_anchor_per_channel_reserve_sats: Some(10000),
 			node_forwarded_payment_tracking_mode: None,
+			node_payment_retry_timeout_secs: None,
+			node_payment_retry_attempts: None,
 			probing_strategy: None,
 			probing_top_node_count: None,
 			probing_max_hops: None,
@@ -1642,6 +1713,8 @@ mod tests {
 			node_enable_zero_fee_commitments: None,
 			node_anchor_per_channel_reserve_sats: None,
 			node_forwarded_payment_tracking_mode: None,
+			node_payment_retry_timeout_secs: None,
+			node_payment_retry_attempts: None,
 			probing_strategy: None,
 			probing_top_node_count: None,
 			probing_max_hops: None,
@@ -1773,6 +1846,7 @@ mod tests {
 				proxy_address: SocketAddress::from_str("127.0.0.1:9050").unwrap(),
 			}),
 			hrn_config: HumanReadableNamesConfig::default(),
+			payment_retry_strategy: None,
 			lsps2_max_total_lsp_fee_limit_msat: None,
 		};
 
@@ -2699,6 +2773,7 @@ mod tests {
 			metrics_password: None,
 			tor_config: None,
 			hrn_config: HumanReadableNamesConfig::default(),
+			payment_retry_strategy: None,
 			lsps2_max_total_lsp_fee_limit_msat: None,
 			log_max_size_bytes: 50 * 1024 * 1024,
 			log_rotation_interval_secs: 24 * 60 * 60,
@@ -2841,6 +2916,7 @@ mod tests {
 				proxy_address: SocketAddress::from_str("127.0.0.1:9050").unwrap(),
 			}),
 			hrn_config: HumanReadableNamesConfig::default(),
+			payment_retry_strategy: None,
 			lsps2_max_total_lsp_fee_limit_msat: None,
 			log_max_size_bytes: 50 * 1024 * 1024,
 			log_rotation_interval_secs: 24 * 60 * 60,
@@ -3357,8 +3433,9 @@ mod tests {
 		assert_eq!(args_config.probing_cooldown_secs, Some(1800));
 	}
 
-	fn load_node_toml(file_name: &str, node_options: &str, extra: &str) -> io::Result<Config> {
-		let storage_path = std::env::temp_dir();
+	fn load_node_toml_with_args(
+		file_name: &str, node_options: &str, extra: &str, mut args_config: ArgsConfig,
+	) -> io::Result<Config> {
 		let toml_config = format!(
 			r#"
 			[node]
@@ -3375,10 +3452,154 @@ mod tests {
 			extra,
 			lsps2_service_config_for_feature()
 		);
-		fs::write(storage_path.join(file_name), toml_config).unwrap();
-		let mut args_config = empty_args_config();
-		args_config.config_file = Some(storage_path.join(file_name).to_string_lossy().to_string());
-		load_config(&args_config)
+		// Each call gets its own file, as the tests may run concurrently in several processes.
+		static NEXT_FILE_ID: AtomicUsize = AtomicUsize::new(0);
+		let path = std::env::temp_dir().join(format!(
+			"{}-{}-{}",
+			std::process::id(),
+			NEXT_FILE_ID.fetch_add(1, Ordering::Relaxed),
+			file_name
+		));
+		fs::write(&path, toml_config).unwrap();
+		args_config.config_file = Some(path.to_string_lossy().to_string());
+		let config = load_config(&args_config);
+		fs::remove_file(&path).unwrap();
+		config
+	}
+
+	/// Parses `args` without reading the `LDK_SERVER_*` environment variables, so that the result
+	/// does not depend on the inherited environment. Each `(option, value)` pair in `env` is
+	/// provided through an environment variable used by this call only.
+	fn parse_args_with_env(args: &[&str], env: &[(&str, &str)]) -> Result<ArgsConfig, clap::Error> {
+		static NEXT_VAR_ID: AtomicUsize = AtomicUsize::new(0);
+		let mut command = ArgsConfig::command().mut_args(|arg| arg.env(None::<&'static str>));
+		let mut vars = Vec::new();
+		for (option, value) in env {
+			let var: &'static str = Box::leak(
+				format!(
+					"LDK_SERVER_TEST_{}_{}",
+					NEXT_VAR_ID.fetch_add(1, Ordering::Relaxed),
+					option.to_uppercase()
+				)
+				.into_boxed_str(),
+			);
+			std::env::set_var(var, value);
+			command = command.mut_arg(option, |arg| arg.env(var));
+			vars.push(var);
+		}
+		let args = std::iter::once("ldk-server").chain(args.iter().copied());
+		let matches = command.try_get_matches_from(args);
+		vars.into_iter().for_each(|var| std::env::remove_var(var));
+		ArgsConfig::from_matches(&matches?)
+	}
+
+	fn parse_args(args: &[&str]) -> ArgsConfig {
+		parse_args_with_env(args, &[]).unwrap()
+	}
+
+	fn load_node_toml(file_name: &str, node_options: &str, extra: &str) -> io::Result<Config> {
+		load_node_toml_with_args(file_name, node_options, extra, empty_args_config())
+	}
+
+	#[test]
+	fn test_payment_retry_strategy() {
+		let file_name = "test_payment_retry_strategy.toml";
+		assert_eq!(load_node_toml(file_name, "", "").unwrap().payment_retry_strategy, None);
+		assert_eq!(
+			load_node_toml(file_name, "payment_retry_timeout_secs = 30", "")
+				.unwrap()
+				.payment_retry_strategy,
+			Some(Retry::Timeout(Duration::from_secs(30)))
+		);
+		assert_eq!(
+			load_node_toml(file_name, "payment_retry_attempts = 3", "")
+				.unwrap()
+				.payment_retry_strategy,
+			Some(Retry::Attempts(3))
+		);
+		let err = load_node_toml(
+			file_name,
+			"payment_retry_timeout_secs = 30\npayment_retry_attempts = 3",
+			"",
+		)
+		.unwrap_err();
+		assert!(err.to_string().contains("Only one of"));
+	}
+
+	#[test]
+	fn test_payment_retry_strategy_args_replace_toml() {
+		let file_name = "test_payment_retry_strategy_args_replace_toml.toml";
+		let args = |flag: &str, value: &str| parse_args(&[flag, value]);
+
+		// An argument selects the whole strategy, also when the file configures the other kind.
+		for toml in ["", "payment_retry_timeout_secs = 30", "payment_retry_attempts = 7"] {
+			assert_eq!(
+				load_node_toml_with_args(
+					file_name,
+					toml,
+					"",
+					args("--node-payment-retry-attempts", "3")
+				)
+				.unwrap()
+				.payment_retry_strategy,
+				Some(Retry::Attempts(3))
+			);
+			assert_eq!(
+				load_node_toml_with_args(
+					file_name,
+					toml,
+					"",
+					args("--node-payment-retry-timeout-secs", "5")
+				)
+				.unwrap()
+				.payment_retry_strategy,
+				Some(Retry::Timeout(Duration::from_secs(5)))
+			);
+		}
+
+		let both = parse_args(&[
+			"--node-payment-retry-timeout-secs",
+			"5",
+			"--node-payment-retry-attempts",
+			"3",
+		]);
+		let err = load_node_toml_with_args(file_name, "", "", both).unwrap_err();
+		assert!(err.to_string().contains("Only one of"));
+	}
+
+	#[test]
+	fn test_payment_retry_strategy_flag_overrides_env() {
+		let file_name = "test_payment_retry_strategy_flag_overrides_env.toml";
+		let timeout_env = ("node_payment_retry_timeout_secs", "7");
+		let attempts_env = ("node_payment_retry_attempts", "9");
+		let strategy = |args: &[&str], env: &[(&str, &str)]| {
+			let args = parse_args_with_env(args, env).unwrap();
+			load_node_toml_with_args(file_name, "payment_retry_attempts = 2", "", args)
+				.map(|config| config.payment_retry_strategy)
+		};
+
+		assert_eq!(
+			strategy(&[], &[timeout_env]).unwrap(),
+			Some(Retry::Timeout(Duration::from_secs(7)))
+		);
+		assert_eq!(strategy(&[], &[attempts_env]).unwrap(), Some(Retry::Attempts(9)));
+
+		// A flag selects the whole strategy, also when the environment configures the other kind.
+		assert_eq!(
+			strategy(&["--node-payment-retry-attempts", "3"], &[timeout_env]).unwrap(),
+			Some(Retry::Attempts(3))
+		);
+		assert_eq!(
+			strategy(&["--node-payment-retry-timeout-secs", "5"], &[attempts_env]).unwrap(),
+			Some(Retry::Timeout(Duration::from_secs(5)))
+		);
+		assert_eq!(
+			strategy(&["--node-payment-retry-attempts", "3"], &[attempts_env]).unwrap(),
+			Some(Retry::Attempts(3))
+		);
+
+		let err = strategy(&[], &[timeout_env, attempts_env]).unwrap_err();
+		assert!(err.to_string().contains("Only one of"));
 	}
 
 	#[test]

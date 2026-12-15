@@ -97,6 +97,15 @@ storing individual forwards. Values are case-insensitive.
 The same setting is available as `--node-forwarded-payment-tracking-mode` or
 `LDK_SERVER_NODE_FORWARDED_PAYMENT_TRACKING_MODE`.
 
+Set `payment_retry_timeout_secs` to keep retrying a failed outbound payment over other routes
+until that many seconds have passed, or `payment_retry_attempts` to retry at most that many
+times. Only one of the two can be set. The default, matching LDK Node, is a timeout of 10
+seconds. The same settings are available as `--node-payment-retry-timeout-secs` or
+`LDK_SERVER_NODE_PAYMENT_RETRY_TIMEOUT_SECS`, and `--node-payment-retry-attempts` or
+`LDK_SERVER_NODE_PAYMENT_RETRY_ATTEMPTS`. Setting either of them replaces the strategy from the
+configuration file, whichever of the two options it uses. Likewise, either flag replaces a
+strategy set through the environment variables.
+
 ### `[probing]`
 
 Enables LDK Node's background probing service to train the payment scorer with current

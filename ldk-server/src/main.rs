@@ -19,7 +19,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::prelude::BASE64_STANDARD;
 use base64::Engine;
-use clap::Parser;
 use hex::DisplayHex;
 use hyper::server::conn::http2;
 use hyper_util::rt::{TokioExecutor, TokioIo};
@@ -77,7 +76,7 @@ pub fn get_default_data_dir() -> Option<PathBuf> {
 }
 
 fn main() {
-	let args_config = ArgsConfig::parse();
+	let args_config = ArgsConfig::parse_args();
 
 	let mut ldk_node_config = Config::default();
 	let config_file = match load_config(&args_config) {
@@ -166,6 +165,9 @@ fn main() {
 	ldk_node_config.manually_handle_unknown_bolt11_payments = true;
 	ldk_node_config.lsps2_max_total_lsp_fee_limit_msat =
 		config_file.lsps2_max_total_lsp_fee_limit_msat;
+	if let Some(payment_retry_strategy) = config_file.payment_retry_strategy {
+		ldk_node_config.payment_retry_strategy = payment_retry_strategy;
+	}
 
 	let mut builder = Builder::from_config(ldk_node_config);
 	builder.set_log_facade_logger();

@@ -22,6 +22,10 @@ alias = "ldk_server"                          # Lightning node alias
 # "stats" updates per-channel totals directly without storing individual forwards.
 #forwarded_payment_tracking_mode = "stats"    # Default: "stats"
 
+# Retry strategy for failed outbound payments. Set at most one of the two.
+#payment_retry_timeout_secs = 10               # Retry until this many seconds have passed (default: 10)
+#payment_retry_attempts = 3                    # Retry at most this many times instead of using a timeout
+
 # Background probing service (optional)
 # CAUTION: Probes send real HTLCs and can lock outbound liquidity until they time out.
 # See docs/configuration.md for complete field descriptions.
