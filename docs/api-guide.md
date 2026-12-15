@@ -260,6 +260,12 @@ a channel just-in-time when the invoice is paid.
 `SpliceOut` with `all_funds` withdraws the channel's `next_splice_out_maximum_sat`, as reported by
 `ListChannels`, less the splice transaction fee. The channel stays open and keeps its reserve.
 
+A successful `SpliceIn`, `SpliceOut`, or `BumpChannelFundingFee` response only means the request
+was accepted; a request rejected right away returns an error and emits no event. Subscribe to
+[channel events](#event-streaming) before calling them, as a negotiation that fails later is only
+reported through `SpliceNegotiationFailed`. That event carries the failure reason and the
+parameters of the splice when they are known, so that it can be retried.
+
 `OpenChannel` accepts an optional `fee_rate_sat_per_vb` for the funding transaction. `SpliceIn`,
 `SpliceOut`, and `BumpChannelFundingFee` accept an optional `min_fee_rate_sat_per_vb` for this
 node's contribution to the splice transaction; up to 1.5 times that rate may be paid when a

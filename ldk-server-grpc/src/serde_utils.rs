@@ -68,6 +68,7 @@ stringify_opt_enum_serializer!(
 	serialize_payment_failure_reason,
 	crate::events::PaymentFailureReason
 );
+stringify_opt_enum_serializer!(serialize_splice_failure_reason, crate::events::SpliceFailureReason);
 stringify_opt_enum_serializer!(serialize_inbound_htlc_state, crate::types::InboundHtlcState);
 stringify_opt_enum_serializer!(serialize_outbound_htlc_state, crate::types::OutboundHtlcState);
 

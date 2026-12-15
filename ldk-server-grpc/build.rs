@@ -75,6 +75,10 @@ fn generate_protos() {
 			"#[cfg_attr(feature = \"serde\", serde(serialize_with = \"crate::serde_utils::serialize_payment_failure_reason\"))]",
 		)
 		.field_attribute(
+			"events.SpliceNegotiationFailed.reason",
+			"#[cfg_attr(feature = \"serde\", serde(serialize_with = \"crate::serde_utils::serialize_splice_failure_reason\"))]",
+		)
+		.field_attribute(
 			"types.InboundHtlcDetails.state",
 			"#[cfg_attr(feature = \"serde\", serde(serialize_with = \"crate::serde_utils::serialize_inbound_htlc_state\"))]",
 		)

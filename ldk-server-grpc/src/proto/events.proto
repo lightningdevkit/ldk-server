@@ -136,11 +136,84 @@ message SpliceNegotiated {
   string new_funding_txo = 4;
 }
 
-// SpliceNegotiationFailed indicates a channel splice negotiation round has failed.
+// The reason a splice negotiation round failed.
+enum SpliceFailureReason {
+  SPLICE_FAILURE_REASON_UNSPECIFIED = 0;
+  // The reason was not available.
+  SPLICE_FAILURE_REASON_UNKNOWN = 1;
+  // The peer disconnected during negotiation. The splice may be re-initiated once the peer
+  // reconnects.
+  SPLICE_FAILURE_REASON_PEER_DISCONNECTED = 2;
+  // The counterparty explicitly aborted the negotiation. Re-initiating with the same parameters
+  // is unlikely to succeed.
+  SPLICE_FAILURE_REASON_COUNTERPARTY_ABORTED = 3;
+  // An error occurred during interactive transaction negotiation.
+  SPLICE_FAILURE_REASON_NEGOTIATION_ERROR = 4;
+  // The funding contribution was invalid, e.g., due to insufficient balance for the splice
+  // amount. The splice may be re-initiated with adjusted parameters.
+  SPLICE_FAILURE_REASON_CONTRIBUTION_INVALID = 5;
+  // The negotiation was canceled by this node.
+  SPLICE_FAILURE_REASON_LOCALLY_CANCELED = 6;
+  // The channel is closing, so the negotiation cannot continue.
+  SPLICE_FAILURE_REASON_CHANNEL_CLOSING = 7;
+  // The contribution's fee rate was too low to replace the splice's in-flight funding
+  // transaction. The fee bump may be re-initiated once fee rates allow it.
+  SPLICE_FAILURE_REASON_FEE_RATE_TOO_LOW = 8;
+  // A fee bump could not be initiated, e.g., as a prior splice funding transaction already
+  // confirmed. The channel remains operational.
+  SPLICE_FAILURE_REASON_CANNOT_INITIATE_RBF = 9;
+}
+
+// The parameters of a splice adding funds to a channel.
+message SpliceInParameters {
+  // The amount added to the channel, in satoshis, net of fees and change.
+  uint64 amount_sats = 1;
+}
+
+// An output paid from a channel by a splice-out.
+message SpliceOutput {
+  // The amount paid to the output, in satoshis.
+  uint64 amount_sats = 1;
+  // The hex-encoded script the output pays to.
+  string script_pubkey = 2;
+}
+
+// The parameters of a splice removing funds from a channel.
+message SpliceOutParameters {
+  // The outputs paid from the channel.
+  repeated SpliceOutput outputs = 1;
+}
+
+// SpliceNegotiationFailed indicates a channel splice negotiation round, or a fee bump of a
+// splice's funding transaction, has failed. A failed fee bump leaves the splice it meant to
+// bump unaffected.
+//
+// This is the only report of a failure that follows a successful splice or fee bump RPC. Events
+// are not replayed, so subscribe before making the request.
 message SpliceNegotiationFailed {
   string channel_id = 1;
   string user_channel_id = 2;
   string counterparty_node_id = 3;
+
+  // Why the negotiation failed. Unset if no reason was recorded, or if the reason is not known
+  // to this version.
+  optional SpliceFailureReason reason = 4;
+
+  // The counterparty's abort message for `SPLICE_FAILURE_REASON_COUNTERPARTY_ABORTED`, or a
+  // developer-readable error message for `SPLICE_FAILURE_REASON_NEGOTIATION_ERROR`.
+  //
+  // **Caution**: The abort message comes from an untrusted source. All non-printable characters
+  // are sanitized and replaced with safe characters.
+  optional string reason_message = 5;
+
+  // What the failed splice would have done with this node's funds, so that it may be retried.
+  // A failed fee bump describes the splice it meant to bump. Unset if not recorded.
+  oneof parameters {
+    // The splice was adding funds to the channel.
+    SpliceInParameters splice_in = 6;
+    // The splice was removing funds from the channel.
+    SpliceOutParameters splice_out = 7;
+  }
 }
 
 // PaymentReceived indicates a payment has been received.

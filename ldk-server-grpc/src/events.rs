@@ -167,7 +167,48 @@ pub struct SpliceNegotiated {
 	#[prost(string, tag = "4")]
 	pub new_funding_txo: ::prost::alloc::string::String,
 }
-/// SpliceNegotiationFailed indicates a channel splice negotiation round has failed.
+/// The parameters of a splice adding funds to a channel.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[cfg_attr(feature = "serde", serde(default))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct SpliceInParameters {
+	/// The amount added to the channel, in satoshis, net of fees and change.
+	#[prost(uint64, tag = "1")]
+	pub amount_sats: u64,
+}
+/// An output paid from a channel by a splice-out.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[cfg_attr(feature = "serde", serde(default))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct SpliceOutput {
+	/// The amount paid to the output, in satoshis.
+	#[prost(uint64, tag = "1")]
+	pub amount_sats: u64,
+	/// The hex-encoded script the output pays to.
+	#[prost(string, tag = "2")]
+	pub script_pubkey: ::prost::alloc::string::String,
+}
+/// The parameters of a splice removing funds from a channel.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[cfg_attr(feature = "serde", serde(default))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct SpliceOutParameters {
+	/// The outputs paid from the channel.
+	#[prost(message, repeated, tag = "1")]
+	pub outputs: ::prost::alloc::vec::Vec<SpliceOutput>,
+}
+/// SpliceNegotiationFailed indicates a channel splice negotiation round, or a fee bump of a
+/// splice's funding transaction, has failed. A failed fee bump leaves the splice it meant to
+/// bump unaffected.
+///
+/// This is the only report of a failure that follows a successful splice or fee bump RPC. Events
+/// are not replayed, so subscribe before making the request.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[cfg_attr(feature = "serde", serde(default))]
@@ -180,6 +221,42 @@ pub struct SpliceNegotiationFailed {
 	pub user_channel_id: ::prost::alloc::string::String,
 	#[prost(string, tag = "3")]
 	pub counterparty_node_id: ::prost::alloc::string::String,
+	/// Why the negotiation failed. Unset if no reason was recorded, or if the reason is not known
+	/// to this version.
+	#[prost(enumeration = "SpliceFailureReason", optional, tag = "4")]
+	#[cfg_attr(
+		feature = "serde",
+		serde(serialize_with = "crate::serde_utils::serialize_splice_failure_reason")
+	)]
+	pub reason: ::core::option::Option<i32>,
+	/// The counterparty's abort message for `SPLICE_FAILURE_REASON_COUNTERPARTY_ABORTED`, or a
+	/// developer-readable error message for `SPLICE_FAILURE_REASON_NEGOTIATION_ERROR`.
+	///
+	/// **Caution**: The abort message comes from an untrusted source. All non-printable characters
+	/// are sanitized and replaced with safe characters.
+	#[prost(string, optional, tag = "5")]
+	pub reason_message: ::core::option::Option<::prost::alloc::string::String>,
+	/// What the failed splice would have done with this node's funds, so that it may be retried.
+	/// A failed fee bump describes the splice it meant to bump. Unset if not recorded.
+	#[prost(oneof = "splice_negotiation_failed::Parameters", tags = "6, 7")]
+	pub parameters: ::core::option::Option<splice_negotiation_failed::Parameters>,
+}
+/// Nested message and enum types in `SpliceNegotiationFailed`.
+pub mod splice_negotiation_failed {
+	/// What the failed splice would have done with this node's funds, so that it may be retried.
+	/// A failed fee bump describes the splice it meant to bump. Unset if not recorded.
+	#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+	#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+	#[allow(clippy::derive_partial_eq_without_eq)]
+	#[derive(Clone, PartialEq, ::prost::Oneof)]
+	pub enum Parameters {
+		/// The splice was adding funds to the channel.
+		#[prost(message, tag = "6")]
+		SpliceIn(super::SpliceInParameters),
+		/// The splice was removing funds from the channel.
+		#[prost(message, tag = "7")]
+		SpliceOut(super::SpliceOutParameters),
+	}
 }
 /// PaymentReceived indicates a payment has been received.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -584,6 +661,77 @@ impl ChannelStateChangeReasonKind {
 			"CHANNEL_STATE_CHANGE_REASON_KIND_PEER_FEERATE_TOO_LOW" => {
 				Some(Self::PeerFeerateTooLow)
 			},
+			_ => None,
+		}
+	}
+}
+/// The reason a splice negotiation round failed.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum SpliceFailureReason {
+	Unspecified = 0,
+	/// The reason was not available.
+	Unknown = 1,
+	/// The peer disconnected during negotiation. The splice may be re-initiated once the peer
+	/// reconnects.
+	PeerDisconnected = 2,
+	/// The counterparty explicitly aborted the negotiation. Re-initiating with the same parameters
+	/// is unlikely to succeed.
+	CounterpartyAborted = 3,
+	/// An error occurred during interactive transaction negotiation.
+	NegotiationError = 4,
+	/// The funding contribution was invalid, e.g., due to insufficient balance for the splice
+	/// amount. The splice may be re-initiated with adjusted parameters.
+	ContributionInvalid = 5,
+	/// The negotiation was canceled by this node.
+	LocallyCanceled = 6,
+	/// The channel is closing, so the negotiation cannot continue.
+	ChannelClosing = 7,
+	/// The contribution's fee rate was too low to replace the splice's in-flight funding
+	/// transaction. The fee bump may be re-initiated once fee rates allow it.
+	FeeRateTooLow = 8,
+	/// A fee bump could not be initiated, e.g., as a prior splice funding transaction already
+	/// confirmed. The channel remains operational.
+	CannotInitiateRbf = 9,
+}
+impl SpliceFailureReason {
+	/// String value of the enum field names used in the ProtoBuf definition.
+	///
+	/// The values are not transformed in any way and thus are considered stable
+	/// (if the ProtoBuf definition does not change) and safe for programmatic use.
+	pub fn as_str_name(&self) -> &'static str {
+		match self {
+			SpliceFailureReason::Unspecified => "SPLICE_FAILURE_REASON_UNSPECIFIED",
+			SpliceFailureReason::Unknown => "SPLICE_FAILURE_REASON_UNKNOWN",
+			SpliceFailureReason::PeerDisconnected => "SPLICE_FAILURE_REASON_PEER_DISCONNECTED",
+			SpliceFailureReason::CounterpartyAborted => {
+				"SPLICE_FAILURE_REASON_COUNTERPARTY_ABORTED"
+			},
+			SpliceFailureReason::NegotiationError => "SPLICE_FAILURE_REASON_NEGOTIATION_ERROR",
+			SpliceFailureReason::ContributionInvalid => {
+				"SPLICE_FAILURE_REASON_CONTRIBUTION_INVALID"
+			},
+			SpliceFailureReason::LocallyCanceled => "SPLICE_FAILURE_REASON_LOCALLY_CANCELED",
+			SpliceFailureReason::ChannelClosing => "SPLICE_FAILURE_REASON_CHANNEL_CLOSING",
+			SpliceFailureReason::FeeRateTooLow => "SPLICE_FAILURE_REASON_FEE_RATE_TOO_LOW",
+			SpliceFailureReason::CannotInitiateRbf => "SPLICE_FAILURE_REASON_CANNOT_INITIATE_RBF",
+		}
+	}
+	/// Creates an enum from field names used in the ProtoBuf definition.
+	pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+		match value {
+			"SPLICE_FAILURE_REASON_UNSPECIFIED" => Some(Self::Unspecified),
+			"SPLICE_FAILURE_REASON_UNKNOWN" => Some(Self::Unknown),
+			"SPLICE_FAILURE_REASON_PEER_DISCONNECTED" => Some(Self::PeerDisconnected),
+			"SPLICE_FAILURE_REASON_COUNTERPARTY_ABORTED" => Some(Self::CounterpartyAborted),
+			"SPLICE_FAILURE_REASON_NEGOTIATION_ERROR" => Some(Self::NegotiationError),
+			"SPLICE_FAILURE_REASON_CONTRIBUTION_INVALID" => Some(Self::ContributionInvalid),
+			"SPLICE_FAILURE_REASON_LOCALLY_CANCELED" => Some(Self::LocallyCanceled),
+			"SPLICE_FAILURE_REASON_CHANNEL_CLOSING" => Some(Self::ChannelClosing),
+			"SPLICE_FAILURE_REASON_FEE_RATE_TOO_LOW" => Some(Self::FeeRateTooLow),
+			"SPLICE_FAILURE_REASON_CANNOT_INITIATE_RBF" => Some(Self::CannotInitiateRbf),
 			_ => None,
 		}
 	}

@@ -29,7 +29,7 @@ use ldk_node::lightning::events::{ClosureReason, PaymentFailureReason};
 use ldk_node::lightning::ln::channelmanager::PaymentId;
 use ldk_node::lightning::ln::types::ChannelId;
 use ldk_node::lightning::util::ser::Writeable;
-use ldk_node::{Builder, CustomTlvRecord, Event, Node};
+use ldk_node::{Builder, CustomTlvRecord, Event, Node, SpliceFailureReason, SpliceParameters};
 use ldk_server_grpc::events;
 use ldk_server_grpc::events::{event_envelope, EventEnvelope};
 use ldk_server_grpc::types::{HtlcLocator, Payment};
@@ -688,12 +688,16 @@ fn main() {
 							channel_id,
 							user_channel_id,
 							counterparty_node_id,
-							..
+							reason,
+							parameters,
 						} => {
 							info!(
-								"SPLICE_NEGOTIATION_FAILED: {} from counterparty {}",
-								channel_id, counterparty_node_id
+								"SPLICE_NEGOTIATION_FAILED: {} from counterparty {}, reason: {:?}",
+								channel_id, counterparty_node_id, reason
 							);
+
+							let (reason, reason_message) =
+								splice_failure_reason_to_proto(reason);
 
 							send_channel_state_event(
 								event_envelope::Event::SpliceNegotiationFailed(
@@ -701,6 +705,9 @@ fn main() {
 										channel_id: channel_id.0.to_lower_hex_string(),
 										user_channel_id: user_channel_id.0.to_string(),
 										counterparty_node_id: counterparty_node_id.to_string(),
+										reason: reason.map(|reason| reason as i32),
+										reason_message,
+										parameters: parameters.map(splice_parameters_to_proto),
 									},
 								),
 								&event_sender,
@@ -869,6 +876,51 @@ fn send_payment_event(
 	}
 	if let Err(e) = event_node.event_handled() {
 		error!("Failed to mark event as handled: {e}");
+	}
+}
+
+fn splice_failure_reason_to_proto(
+	reason: Option<SpliceFailureReason>,
+) -> (Option<events::SpliceFailureReason>, Option<String>) {
+	use events::SpliceFailureReason as ProtoReason;
+
+	let Some(reason) = reason else {
+		return (None, None);
+	};
+	let (reason, message) = match reason {
+		SpliceFailureReason::Unknown => (ProtoReason::Unknown, None),
+		SpliceFailureReason::PeerDisconnected => (ProtoReason::PeerDisconnected, None),
+		SpliceFailureReason::CounterpartyAborted { msg } => {
+			(ProtoReason::CounterpartyAborted, Some(msg.to_string()))
+		},
+		SpliceFailureReason::NegotiationError { msg } => (ProtoReason::NegotiationError, Some(msg)),
+		SpliceFailureReason::ContributionInvalid => (ProtoReason::ContributionInvalid, None),
+		SpliceFailureReason::LocallyCanceled => (ProtoReason::LocallyCanceled, None),
+		SpliceFailureReason::ChannelClosing => (ProtoReason::ChannelClosing, None),
+		SpliceFailureReason::FeeRateTooLow => (ProtoReason::FeeRateTooLow, None),
+		SpliceFailureReason::CannotInitiateRbf => (ProtoReason::CannotInitiateRbf, None),
+	};
+	(Some(reason), message)
+}
+
+fn splice_parameters_to_proto(
+	parameters: SpliceParameters,
+) -> events::splice_negotiation_failed::Parameters {
+	use events::splice_negotiation_failed::Parameters;
+
+	match parameters {
+		SpliceParameters::In { amount_sats } => {
+			Parameters::SpliceIn(events::SpliceInParameters { amount_sats })
+		},
+		SpliceParameters::Out { outputs } => Parameters::SpliceOut(events::SpliceOutParameters {
+			outputs: outputs
+				.into_iter()
+				.map(|output| events::SpliceOutput {
+					amount_sats: output.amount_sats,
+					script_pubkey: output.script_pubkey.to_hex_string(),
+				})
+				.collect(),
+		}),
 	}
 }
 
