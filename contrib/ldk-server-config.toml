@@ -26,6 +26,11 @@ alias = "ldk_server"                          # Lightning node alias
 #payment_retry_timeout_secs = 10               # Retry until this many seconds have passed (default: 10)
 #payment_retry_attempts = 3                    # Retry at most this many times instead of using a timeout
 
+# Disable all Lightning peer-to-peer connections, inbound and outbound. Chain sync and the
+# gRPC API are unaffected. Requires `listening_addresses`, `announcement_addresses`, and
+# `alias` to be unset.
+#disable_lightning_connections = false         # Default: false
+
 # Background probing service (optional)
 # CAUTION: Probes send real HTLCs and can lock outbound liquidity until they time out.
 # See docs/configuration.md for complete field descriptions.

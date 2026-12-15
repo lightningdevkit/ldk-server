@@ -106,6 +106,16 @@ seconds. The same settings are available as `--node-payment-retry-timeout-secs` 
 configuration file, whichever of the two options it uses. Likewise, either flag replaces a
 strategy set through the environment variables.
 
+Set `disable_lightning_connections = true` to disable all Lightning peer-to-peer connections:
+the node neither listens for nor reconnects to peers, and explicit connection attempts fail.
+Chain synchronization and the gRPC API are unaffected. The default is `false`. The same setting
+is available as `--node-disable-lightning-connections` or
+`LDK_SERVER_NODE_DISABLE_LIGHTNING_CONNECTIONS`.
+
+When enabling it, clear `listening_addresses`, `announcement_addresses`, and `alias`: the node
+cannot announce itself without listening for peers, so it fails to start while any of them is
+set. Note that the sample configuration sets an `alias`.
+
 ### `[probing]`
 
 Enables LDK Node's background probing service to train the payment scorer with current

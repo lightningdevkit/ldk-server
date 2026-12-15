@@ -89,6 +89,7 @@ pub struct Config {
 	pub metrics_password: Option<String>,
 	pub tor_config: Option<TorConfig>,
 	pub hrn_config: HumanReadableNamesConfig,
+	pub disable_lightning_connections: bool,
 	pub payment_retry_strategy: Option<Retry>,
 	pub lsps2_max_total_lsp_fee_limit_msat: Option<u64>,
 }
@@ -182,6 +183,7 @@ struct ConfigBuilder {
 	metrics_password: Option<String>,
 	tor_proxy_address: Option<String>,
 	hrn: Option<HrnTomlConfig>,
+	disable_lightning_connections: Option<bool>,
 	payment_retry_timeout_secs: Option<u64>,
 	payment_retry_attempts: Option<u32>,
 }
@@ -209,6 +211,8 @@ impl ConfigBuilder {
 				.forwarded_payment_tracking_mode
 				.or(self.forwarded_payment_tracking_mode.clone());
 			self.rgs_server_url = node.rgs_server_url.or(self.rgs_server_url.clone());
+			self.disable_lightning_connections =
+				node.disable_lightning_connections.or(self.disable_lightning_connections);
 			self.payment_retry_timeout_secs =
 				node.payment_retry_timeout_secs.or(self.payment_retry_timeout_secs);
 			self.payment_retry_attempts =
@@ -375,6 +379,10 @@ impl ConfigBuilder {
 		{
 			self.payment_retry_timeout_secs = args.node_payment_retry_timeout_secs;
 			self.payment_retry_attempts = args.node_payment_retry_attempts;
+		}
+
+		if let Some(disable_lightning_connections) = args.node_disable_lightning_connections {
+			self.disable_lightning_connections = Some(disable_lightning_connections);
 		}
 
 		if args.has_probing_options() {
@@ -732,6 +740,16 @@ impl ConfigBuilder {
 			None => HumanReadableNamesConfig::default(),
 		};
 
+		let disable_lightning_connections = self.disable_lightning_connections.unwrap_or(false);
+		if disable_lightning_connections
+			&& listening_addrs.as_ref().is_some_and(|addrs| !addrs.is_empty())
+		{
+			return Err(io::Error::new(
+				io::ErrorKind::InvalidInput,
+				"`node.disable_lightning_connections` cannot be set together with listening addresses",
+			));
+		}
+
 		let payment_retry_strategy =
 			match (self.payment_retry_timeout_secs, self.payment_retry_attempts) {
 				(Some(_), Some(_)) => {
@@ -780,6 +798,7 @@ impl ConfigBuilder {
 			metrics_password,
 			tor_config: tor_proxy_address.map(|proxy_address| TorConfig { proxy_address }),
 			hrn_config,
+			disable_lightning_connections,
 			payment_retry_strategy,
 			lsps2_max_total_lsp_fee_limit_msat,
 		})
@@ -817,6 +836,7 @@ struct NodeConfig {
 	anchor_per_channel_reserve_sats: Option<u64>,
 	forwarded_payment_tracking_mode: Option<String>,
 	rgs_server_url: Option<String>,
+	disable_lightning_connections: Option<bool>,
 	payment_retry_timeout_secs: Option<u64>,
 	payment_retry_attempts: Option<u32>,
 }
@@ -1398,6 +1418,13 @@ pub struct ArgsConfig {
 
 	#[arg(
 		long,
+		env = "LDK_SERVER_NODE_DISABLE_LIGHTNING_CONNECTIONS",
+		help = "Whether to disable all Lightning peer-to-peer connections, inbound and outbound. Requires the listening addresses, announcement addresses, and alias to be unset. Defaults to false."
+	)]
+	node_disable_lightning_connections: Option<bool>,
+
+	#[arg(
+		long,
 		env = "LDK_SERVER_PROBING_STRATEGY",
 		help = "Enable background probing with `high_degree` or `random_walk`."
 	)]
@@ -1668,6 +1695,7 @@ mod tests {
 			node_forwarded_payment_tracking_mode: None,
 			node_payment_retry_timeout_secs: None,
 			node_payment_retry_attempts: None,
+			node_disable_lightning_connections: None,
 			probing_strategy: None,
 			probing_top_node_count: None,
 			probing_max_hops: None,
@@ -1715,6 +1743,7 @@ mod tests {
 			node_forwarded_payment_tracking_mode: None,
 			node_payment_retry_timeout_secs: None,
 			node_payment_retry_attempts: None,
+			node_disable_lightning_connections: None,
 			probing_strategy: None,
 			probing_top_node_count: None,
 			probing_max_hops: None,
@@ -1846,6 +1875,7 @@ mod tests {
 				proxy_address: SocketAddress::from_str("127.0.0.1:9050").unwrap(),
 			}),
 			hrn_config: HumanReadableNamesConfig::default(),
+			disable_lightning_connections: false,
 			payment_retry_strategy: None,
 			lsps2_max_total_lsp_fee_limit_msat: None,
 		};
@@ -2773,6 +2803,7 @@ mod tests {
 			metrics_password: None,
 			tor_config: None,
 			hrn_config: HumanReadableNamesConfig::default(),
+			disable_lightning_connections: false,
 			payment_retry_strategy: None,
 			lsps2_max_total_lsp_fee_limit_msat: None,
 			log_max_size_bytes: 50 * 1024 * 1024,
@@ -2916,6 +2947,7 @@ mod tests {
 				proxy_address: SocketAddress::from_str("127.0.0.1:9050").unwrap(),
 			}),
 			hrn_config: HumanReadableNamesConfig::default(),
+			disable_lightning_connections: false,
 			payment_retry_strategy: None,
 			lsps2_max_total_lsp_fee_limit_msat: None,
 			log_max_size_bytes: 50 * 1024 * 1024,
@@ -3255,12 +3287,7 @@ mod tests {
 
 			let mut builder = ConfigBuilder::default();
 			builder.merge_toml(toml::from_str(&toml).unwrap());
-			let args = ArgsConfig::try_parse_from([
-				"ldk-server",
-				"--node-forwarded-payment-tracking-mode",
-				override_mode,
-			])
-			.unwrap();
+			let args = parse_args(&["--node-forwarded-payment-tracking-mode", override_mode]);
 			builder.merge_args(&args);
 			assert_eq!(builder.build().unwrap().forwarded_payment_tracking_mode, override_expected);
 		}
@@ -3600,6 +3627,56 @@ mod tests {
 
 		let err = strategy(&[], &[timeout_env, attempts_env]).unwrap_err();
 		assert!(err.to_string().contains("Only one of"));
+	}
+
+	#[test]
+	fn test_disable_lightning_connections() {
+		let file_name = "test_disable_lightning_connections.toml";
+		assert!(!load_node_toml(file_name, "", "").unwrap().disable_lightning_connections);
+		assert!(
+			load_node_toml(file_name, "disable_lightning_connections = true", "")
+				.unwrap()
+				.disable_lightning_connections
+		);
+		let err = load_node_toml(
+			file_name,
+			"disable_lightning_connections = true\nlistening_addresses = [\"localhost:3001\"]",
+			"",
+		)
+		.unwrap_err();
+		assert!(err.to_string().contains("disable_lightning_connections"));
+	}
+
+	#[test]
+	fn test_disable_lightning_connections_arg_overrides_toml() {
+		let file_name = "test_disable_lightning_connections_arg_overrides_toml.toml";
+		let args = |value: &str| parse_args(&["--node-disable-lightning-connections", value]);
+
+		for toml in ["", "disable_lightning_connections = false"] {
+			assert!(
+				load_node_toml_with_args(file_name, toml, "", args("true"))
+					.unwrap()
+					.disable_lightning_connections
+			);
+		}
+		assert!(
+			!load_node_toml_with_args(
+				file_name,
+				"disable_lightning_connections = true",
+				"",
+				args("false")
+			)
+			.unwrap()
+			.disable_lightning_connections
+		);
+		let err = load_node_toml_with_args(
+			file_name,
+			"listening_addresses = [\"localhost:3001\"]",
+			"",
+			args("true"),
+		)
+		.unwrap_err();
+		assert!(err.to_string().contains("disable_lightning_connections"));
 	}
 
 	#[test]

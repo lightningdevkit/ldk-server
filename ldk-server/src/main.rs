@@ -163,6 +163,7 @@ fn main() {
 	// The server exposes receive-for-hash APIs, so unknown inbound BOLT11 HTLCs
 	// must emit PaymentClaimable instead of being failed back.
 	ldk_node_config.manually_handle_unknown_bolt11_payments = true;
+	ldk_node_config.disable_lightning_connections = config_file.disable_lightning_connections;
 	ldk_node_config.lsps2_max_total_lsp_fee_limit_msat =
 		config_file.lsps2_max_total_lsp_fee_limit_msat;
 	if let Some(payment_retry_strategy) = config_file.payment_retry_strategy {
