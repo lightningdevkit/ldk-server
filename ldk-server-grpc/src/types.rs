@@ -802,6 +802,13 @@ pub struct Channel {
 	/// many routing-relevant features are present in the init context.
 	#[prost(btree_map = "uint32, message", tag = "34")]
 	pub counterparty_features: ::prost::alloc::collections::BTreeMap<u32, Feature>,
+	/// The maximum value, in satoshis, of the next splice out from our channel balance.
+	///
+	/// This includes splice transaction fees and accounts for the reserve required after the
+	/// splice. `SpliceOut` takes the destination output value, so its amount plus fees must fit
+	/// within this maximum. The maximum may change as channel state or fee estimates change.
+	#[prost(uint64, tag = "35")]
+	pub next_splice_out_maximum_sat: u64,
 }
 /// ChannelConfig represents the configuration settings for a channel in a Lightning Network node.
 /// See more: <https://docs.rs/lightning/latest/lightning/util/config/struct.ChannelConfig.html>

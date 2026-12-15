@@ -690,6 +690,13 @@ message Channel {
   // Useful for routing, as it is the most up-to-date copy of the counterparty's features and
   // many routing-relevant features are present in the init context.
   map<uint32, Feature> counterparty_features = 34;
+
+  // The maximum value, in satoshis, of the next splice out from our channel balance.
+  //
+  // This includes splice transaction fees and accounts for the reserve required after the
+  // splice. `SpliceOut` takes the destination output value, so its amount plus fees must fit
+  // within this maximum. The maximum may change as channel state or fee estimates change.
+  uint64 next_splice_out_maximum_sat = 35;
 }
 
 // ChannelConfig represents the configuration settings for a channel in a Lightning Network node.

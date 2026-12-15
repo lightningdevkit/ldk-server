@@ -1754,6 +1754,35 @@ async fn test_cli_splice_out() {
 }
 
 #[tokio::test]
+async fn test_cli_splice_out_max() {
+	let bitcoind = TestBitcoind::new();
+	let server_a = LdkServerHandle::start(&bitcoind).await;
+	let server_b = LdkServerHandle::start(&bitcoind).await;
+	let user_channel_id = setup_funded_channel(&bitcoind, &server_a, &server_b, 100_000).await;
+
+	let channels = run_cli(&server_a, &["list-channels"]);
+	let maximum_sat = channels["channels"][0]["next_splice_out_maximum_sat"].as_u64().unwrap();
+	assert!(maximum_sat > 0 && maximum_sat < 100_000, "unexpected maximum: {maximum_sat}");
+
+	let mut events_a = server_a.client().subscribe_events().await.unwrap();
+	let output = run_cli(&server_a, &["splice-out", &user_channel_id, server_b.node_id(), "all"]);
+	let address = output["address"].as_str().unwrap();
+
+	let txid = splice_txid(&mut events_a).await;
+	let tx = wait_for_transaction(&bitcoind, &txid).await;
+	let withdrawal = tx["vout"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.find(|output| output["scriptPubKey"]["address"] == address)
+		.expect("splice-out transaction does not pay the returned address");
+	let withdrawn_sat = Amount::from_btc(withdrawal["value"].as_f64().unwrap()).unwrap().to_sat();
+	// The withdrawal is the maximum less the splice transaction fee.
+	assert!(withdrawn_sat < maximum_sat, "{withdrawn_sat} >= {maximum_sat}");
+	assert!(withdrawn_sat > maximum_sat - 20_000, "{withdrawn_sat} vs {maximum_sat}");
+}
+
+#[tokio::test]
 async fn test_pending_splice_fee_bump_client_cli() {
 	let bitcoind = TestBitcoind::new();
 	let server = LdkServerHandle::start(&bitcoind).await;

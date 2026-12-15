@@ -149,6 +149,7 @@ pub(crate) fn channel_to_proto(channel: ChannelDetails) -> Channel {
 		reserve_type: channel.reserve_type.as_ref().map(|r| reserve_type_to_proto(r) as i32),
 		channel_type,
 		counterparty_features,
+		next_splice_out_maximum_sat: channel.next_splice_out_maximum_sat,
 	}
 }
 

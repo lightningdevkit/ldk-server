@@ -26,7 +26,7 @@ use ldk_server_client::error::LdkServerErrorCode::{
 	LightningError,
 };
 use ldk_server_client::ldk_server_grpc::api::{
-	onchain_send_request, open_channel_request, splice_in_request, AllFunds,
+	onchain_send_request, open_channel_request, splice_in_request, splice_out_request, AllFunds,
 	Bolt11ClaimForIdRequest, Bolt11ClaimForIdResponse, Bolt11FailForIdRequest,
 	Bolt11FailForIdResponse, Bolt11ReceiveForHashRequest, Bolt11ReceiveForHashResponse,
 	Bolt11ReceiveRequest, Bolt11ReceiveResponse,
@@ -642,16 +642,18 @@ enum Commands {
 		)]
 		splice_amount: AmountOrAll,
 	},
-	#[command(about = "Decrease the channel balance by the given amount")]
+	#[command(
+		about = "Decrease the channel balance by the given amount, or by the maximum available amount"
+	)]
 	SpliceOut {
 		#[arg(help = "The local user_channel_id of this channel")]
 		user_channel_id: String,
 		#[arg(help = "The hex-encoded public key of the channel's counterparty node")]
 		counterparty_node_id: String,
 		#[arg(
-			help = "The amount to splice out of the channel, e.g. 50sat or 50000msat, must be a whole sat amount, cannot send msats on-chain."
+			help = "The amount to splice out of the channel, e.g. 50sat or 50000msat, or 'all' to splice out the maximum available channel balance. Exact amounts must be a whole sat amount."
 		)]
-		splice_amount: Amount,
+		splice_amount: AmountOrAll,
 		#[arg(
 			short,
 			long,
@@ -1454,14 +1456,17 @@ async fn main() {
 			);
 		},
 		Commands::SpliceOut { user_channel_id, counterparty_node_id, address, splice_amount } => {
-			let splice_amount_sats = splice_amount.to_sat().unwrap_or_else(|e| handle_error_msg(e));
+			let amount = match splice_amount.to_sat().unwrap_or_else(|e| handle_error_msg(e)) {
+				Some(amount_sats) => splice_out_request::Amount::SpliceAmountSats(amount_sats),
+				None => splice_out_request::Amount::AllFunds(AllFunds {}),
+			};
 			handle_response_result::<_, SpliceOutResponse>(
 				client
 					.splice_out(SpliceOutRequest {
 						user_channel_id,
 						counterparty_node_id,
 						address,
-						splice_amount_sats,
+						amount: Some(amount),
 					})
 					.await,
 			);
@@ -1963,6 +1968,20 @@ mod tests {
 			"10"
 		])
 		.is_err());
+	}
+
+	#[test]
+	fn splice_out_arguments() {
+		for (amount, expected) in [("50sat", Some(50)), ("all", None)] {
+			let cli = Cli::try_parse_from(["ldk-server-cli", "splice-out", "42", "peer", amount])
+				.unwrap();
+			match cli.command {
+				Commands::SpliceOut { splice_amount, .. } => {
+					assert_eq!(splice_amount.to_sat().unwrap(), expected);
+				},
+				_ => panic!("wrong command"),
+			}
+		}
 	}
 
 	#[tokio::test]

@@ -778,7 +778,7 @@ pub struct SpontaneousSendProbesRequest {
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct SpontaneousSendProbesResponse {}
-/// Selects all available on-chain funds.
+/// Selects all available funds.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[cfg_attr(feature = "serde", serde(default))]
@@ -884,8 +884,9 @@ pub mod splice_in_request {
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct SpliceInResponse {}
-/// Decreases the channel balance by the given amount.
+/// Decreases the channel balance by the given amount, or by the maximum available amount.
 /// See more: <https://docs.rs/ldk-node/latest/ldk_node/struct.Node.html#method.splice_out>
+/// and <https://docs.rs/ldk-node/latest/ldk_node/struct.Node.html#method.splice_out_max>
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[cfg_attr(feature = "serde", serde(default))]
@@ -903,9 +904,28 @@ pub struct SpliceOutRequest {
 	/// If not set, an address from the node's on-chain wallet will be used.
 	#[prost(string, optional, tag = "3")]
 	pub address: ::core::option::Option<::prost::alloc::string::String>,
-	/// The amount of sats to splice out of the channel.
-	#[prost(uint64, tag = "4")]
-	pub splice_amount_sats: u64,
+	/// Required. The funds to splice out of the channel.
+	#[prost(oneof = "splice_out_request::Amount", tags = "4, 5")]
+	pub amount: ::core::option::Option<splice_out_request::Amount>,
+}
+/// Nested message and enum types in `SpliceOutRequest`.
+pub mod splice_out_request {
+	/// Required. The funds to splice out of the channel.
+	#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+	#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+	#[allow(clippy::derive_partial_eq_without_eq)]
+	#[derive(Clone, PartialEq, ::prost::Oneof)]
+	pub enum Amount {
+		/// Splice out the given amount of satoshis. This is the destination output value, so the
+		/// amount plus fees must fit within the channel's `next_splice_out_maximum_sat`.
+		#[prost(uint64, tag = "4")]
+		SpliceAmountSats(u64),
+		/// Splice out the maximum available channel balance, i.e., the channel's
+		/// `next_splice_out_maximum_sat` minus splice transaction fees. The channel stays open and
+		/// retains its required reserve.
+		#[prost(message, tag = "5")]
+		AllFunds(super::AllFunds),
+	}
 }
 /// The response for the `SpliceOut` RPC. On failure, a gRPC error status is returned.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

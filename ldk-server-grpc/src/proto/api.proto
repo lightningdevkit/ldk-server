@@ -595,7 +595,7 @@ message SpontaneousSendProbesRequest {
 // The response for SpontaneousSendProbes. Probe outcomes are reflected in the scorer.
 message SpontaneousSendProbesResponse {}
 
-// Selects all available on-chain funds.
+// Selects all available funds.
 message AllFunds {}
 
 // Creates a new outbound channel to the given remote node.
@@ -661,8 +661,9 @@ message SpliceInRequest {
 // The response for the `SpliceIn` RPC. On failure, a gRPC error status is returned.
 message SpliceInResponse {}
 
-// Decreases the channel balance by the given amount.
+// Decreases the channel balance by the given amount, or by the maximum available amount.
 // See more: https://docs.rs/ldk-node/latest/ldk_node/struct.Node.html#method.splice_out
+// and https://docs.rs/ldk-node/latest/ldk_node/struct.Node.html#method.splice_out_max
 message SpliceOutRequest {
 
   // The local `user_channel_id` of this channel.
@@ -676,8 +677,17 @@ message SpliceOutRequest {
   // If not set, an address from the node's on-chain wallet will be used.
   optional string address = 3;
 
-  // The amount of sats to splice out of the channel.
-  uint64 splice_amount_sats = 4;
+  // Required. The funds to splice out of the channel.
+  oneof amount {
+    // Splice out the given amount of satoshis. This is the destination output value, so the
+    // amount plus fees must fit within the channel's `next_splice_out_maximum_sat`.
+    uint64 splice_amount_sats = 4;
+
+    // Splice out the maximum available channel balance, i.e., the channel's
+    // `next_splice_out_maximum_sat` minus splice transaction fees. The channel stays open and
+    // retains its required reserve.
+    AllFunds all_funds = 5;
+  }
 }
 
 // The response for the `SpliceOut` RPC. On failure, a gRPC error status is returned.

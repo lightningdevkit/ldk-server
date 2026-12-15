@@ -252,10 +252,13 @@ a channel just-in-time when the invoice is paid.
 | `CloseChannel`          | Cooperatively close a channel                                          |
 | `ForceCloseChannel`     | Force-close a channel unilaterally                                     |
 | `SpliceIn`              | Add on-chain funds to an existing channel                              |
-| `SpliceOut`             | Remove funds from a channel back on-chain                              |
+| `SpliceOut`             | Remove a given amount, or the maximum available, from a channel back on-chain |
 | `BumpChannelFundingFee` | Raise the fee of a pending splice transaction                          |
 | `UpdateChannelConfig`   | Update forwarding fees and CLTV expiry delta                           |
 | `ListChannels`          | List all channels with balances and configuration                      |
+
+`SpliceOut` with `all_funds` withdraws the channel's `next_splice_out_maximum_sat`, as reported by
+`ListChannels`, less the splice transaction fee. The channel stays open and keeps its reserve.
 
 > [!NOTE]
 > `BumpChannelFundingFee` supports pending splices only. It preserves the splice amount and

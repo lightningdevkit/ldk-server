@@ -13,10 +13,10 @@ use std::sync::Arc;
 use ldk_node::bitcoin::secp256k1::PublicKey;
 use ldk_node::bitcoin::Address;
 use ldk_node::UserChannelId;
-use ldk_server_grpc::api::splice_in_request::Amount;
 use ldk_server_grpc::api::{
-	BumpChannelFundingFeeRequest, BumpChannelFundingFeeResponse, SpliceInRequest, SpliceInResponse,
-	SpliceOutRequest, SpliceOutResponse,
+	splice_in_request, splice_out_request, BumpChannelFundingFeeRequest,
+	BumpChannelFundingFeeResponse, SpliceInRequest, SpliceInResponse, SpliceOutRequest,
+	SpliceOutResponse,
 };
 
 use crate::api::error::LdkServerError;
@@ -31,10 +31,10 @@ pub(crate) async fn handle_splice_in_request(
 	let counterparty_node_id = parse_counterparty_node_id(&request.counterparty_node_id)?;
 
 	match require_amount(request.amount)? {
-		Amount::SpliceAmountSats(amount_sats) => {
+		splice_in_request::Amount::SpliceAmountSats(amount_sats) => {
 			context.node.splice_in(&user_channel_id, counterparty_node_id, amount_sats, None)?
 		},
-		Amount::AllFunds(_) => {
+		splice_in_request::Amount::AllFunds(_) => {
 			context.node.splice_in_with_all(&user_channel_id, counterparty_node_id, None)?
 		},
 	}
@@ -47,6 +47,7 @@ pub(crate) async fn handle_splice_out_request(
 ) -> Result<SpliceOutResponse, LdkServerError> {
 	let user_channel_id = parse_user_channel_id(&request.user_channel_id)?;
 	let counterparty_node_id = parse_counterparty_node_id(&request.counterparty_node_id)?;
+	let amount = require_amount(request.amount)?;
 
 	let address = request
 		.address
@@ -63,13 +64,18 @@ pub(crate) async fn handle_splice_out_request(
 			)
 		})?;
 
-	context.node.splice_out(
-		&user_channel_id,
-		counterparty_node_id,
-		&address,
-		request.splice_amount_sats,
-		None,
-	)?;
+	match amount {
+		splice_out_request::Amount::SpliceAmountSats(amount_sats) => context.node.splice_out(
+			&user_channel_id,
+			counterparty_node_id,
+			&address,
+			amount_sats,
+			None,
+		)?,
+		splice_out_request::Amount::AllFunds(_) => {
+			context.node.splice_out_max(&user_channel_id, counterparty_node_id, &address, None)?
+		},
+	}
 
 	Ok(SpliceOutResponse { address: address.to_string() })
 }

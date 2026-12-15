@@ -353,7 +353,7 @@ pub fn build_tool_registry() -> ToolRegistry {
 		tool_spec(
 			"splice_out",
 			SPLICE_OUT_PATH,
-			"Decrease a channel's balance by splicing out to on-chain",
+			"Decrease a channel's balance by splicing a given amount, or the maximum available, out to on-chain",
 			schema::splice_out_schema,
 			|client, args| Box::pin(handlers::handle_splice_out(client, args)),
 		),

@@ -268,7 +268,7 @@ pub fn bolt11_claim_for_id_schema() -> Value {
 		"properties": {
 			"payment_id": {
 				"type": "string",
-				"description": "The hex-encoded 32-byte payment ID from PaymentClaimable"
+				"description": "The hex-encoded 32-byte payment ID from PaymentClaimable. Validate the event's claimable_amount_msat before claiming"
 			},
 			"preimage": {
 				"type": "string",
@@ -690,8 +690,11 @@ pub fn splice_out_schema() -> Value {
 				"description": "The hex-encoded public key of the channel's counterparty node"
 			},
 			"splice_amount_sats": {
-				"type": "integer",
-				"description": "The amount in satoshis to splice out of the channel"
+				"oneOf": [
+					{"type": "integer"},
+					{"type": "string", "const": "all"}
+				],
+				"description": "The amount in satoshis to splice out of the channel, or 'all' to splice out the maximum available channel balance"
 			},
 			"address": {
 				"type": "string",

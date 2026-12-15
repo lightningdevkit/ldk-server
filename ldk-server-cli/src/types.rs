@@ -116,7 +116,7 @@ impl FromStr for Amount {
 	}
 }
 
-/// An exact on-chain amount or all available on-chain funds.
+/// An exact amount or all available funds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AmountOrAll {
 	Exact(Amount),
