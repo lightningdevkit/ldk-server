@@ -194,6 +194,11 @@ enum Commands {
 		description_hash: Option<String>,
 		#[arg(short, long, help = "Invoice expiry time in seconds (default: 86400)")]
 		expiry_secs: Option<u32>,
+		#[arg(
+			long,
+			help = "Minimum number of blocks the final HTLC must leave until it expires, giving that much more time to obtain the preimage. Requires an amount"
+		)]
+		min_final_cltv_expiry_delta: Option<u16>,
 	},
 	#[command(
 		about = "Claim a held payment by providing the preimage. Validate the amount from PaymentClaimable before claiming"
@@ -1005,6 +1010,7 @@ async fn main() {
 			description,
 			description_hash,
 			expiry_secs,
+			min_final_cltv_expiry_delta,
 		} => {
 			let amount_msat = amount.map(|a| a.to_msat());
 			let invoice_description = match (description, description_hash) {
@@ -1029,6 +1035,7 @@ async fn main() {
 				expiry_secs,
 				amount_msat,
 				payment_hash,
+				min_final_cltv_expiry_delta: min_final_cltv_expiry_delta.map(u32::from),
 			};
 
 			handle_response_result::<_, Bolt11ReceiveForHashResponse>(

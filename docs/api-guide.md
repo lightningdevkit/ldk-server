@@ -438,6 +438,8 @@ Hodl invoices allow you to inspect and conditionally accept incoming payments:
    replayed.
 2. **Create the invoice:** Generate a new payment hash. Call `Bolt11ReceiveForHash`, `Bolt11ReceiveViaJitChannelForHash` or `Bolt11ReceiveVariableAmountViaJitChannelForHash` with this hash.
    Never reuse a payment hash. Reuse is unsafe and can cause loss of funds.
+   For fixed-amount `Bolt11ReceiveForHash` invoices, set `min_final_cltv_expiry_delta` to require
+   more blocks until the held HTLC expires, giving you more time to obtain the preimage.
 3. **Handle each payment:** Save the payment ID from each `PaymentClaimable` event. A payer can pay
    the same invoice more than once. Each payment has a separate event and payment ID.
 4. **Decide before `claim_deadline`:**

@@ -2359,9 +2359,13 @@ async fn test_hodl_invoice_claim() {
 				"hodl test",
 				"-e",
 				"3600",
+				"--min-final-cltv-expiry-delta",
+				"100",
 			],
 		);
 		let invoice = invoice_resp["invoice"].as_str().unwrap();
+		let decoded = run_cli(&server_b, &["decode-invoice", invoice]);
+		assert_eq!(decoded["min_final_cltv_expiry_delta"], 103);
 
 		// Pay the hodl invoice from A
 		run_cli(&server_a, &["bolt11-send", invoice]);

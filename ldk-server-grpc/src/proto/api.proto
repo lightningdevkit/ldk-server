@@ -204,6 +204,13 @@ message Bolt11ReceiveForHashRequest {
   // The hex-encoded 32-byte payment hash to use for the invoice.
   // Use a new payment hash for each invoice. Reuse is unsafe and can cause loss of funds.
   string payment_hash = 4;
+
+  // The minimum number of blocks the payment's final HTLC must leave until it expires, giving
+  // that much more time to obtain the preimage. The invoice requests three blocks more than
+  // this value, and an HTLC arriving with fewer blocks left is failed back without a
+  // `PaymentClaimable` event. Must fit in 16 bits and requires `amount_msat` to be set.
+  // If unset, LDK Node's default is used.
+  optional uint32 min_final_cltv_expiry_delta = 5;
 }
 
 // The response for the `Bolt11ReceiveForHash` RPC. On failure, a gRPC error status is returned.

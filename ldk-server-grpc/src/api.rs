@@ -263,6 +263,13 @@ pub struct Bolt11ReceiveForHashRequest {
 	/// Use a new payment hash for each invoice. Reuse is unsafe and can cause loss of funds.
 	#[prost(string, tag = "4")]
 	pub payment_hash: ::prost::alloc::string::String,
+	/// The minimum number of blocks the payment's final HTLC must leave until it expires, giving
+	/// that much more time to obtain the preimage. The invoice requests three blocks more than
+	/// this value, and an HTLC arriving with fewer blocks left is failed back without a
+	/// `PaymentClaimable` event. Must fit in 16 bits and requires `amount_msat` to be set.
+	/// If unset, LDK Node's default is used.
+	#[prost(uint32, optional, tag = "5")]
+	pub min_final_cltv_expiry_delta: ::core::option::Option<u32>,
 }
 /// The response for the `Bolt11ReceiveForHash` RPC. On failure, a gRPC error status is returned.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

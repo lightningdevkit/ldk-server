@@ -256,6 +256,12 @@ pub fn bolt11_receive_for_hash_schema() -> Value {
 			"payment_hash": {
 				"type": "string",
 				"description": "The hex-encoded 32-byte payment hash to use for the invoice"
+			},
+			"min_final_cltv_expiry_delta": {
+				"type": "integer",
+				"minimum": 0,
+				"maximum": 65535,
+				"description": "Minimum number of blocks the final HTLC must leave until it expires, giving that much more time to obtain the preimage. Requires amount_msat"
 			}
 		},
 		"required": ["payment_hash"]
