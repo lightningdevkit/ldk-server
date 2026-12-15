@@ -37,6 +37,18 @@ impl MacaroonInfo {
 	pub(crate) fn allows(&self, permission: &str) -> bool {
 		self.is_admin() || self.permissions.contains(permission)
 	}
+
+	/// The earliest `time-before` caveat, in seconds since the Unix epoch.
+	pub(crate) fn expiry(&self) -> Result<Option<u64>, LdkServerError> {
+		let mut earliest = None;
+		for caveat in &self.caveats {
+			if let Some(expiry) = parse_time_before_caveat(caveat) {
+				let expiry = expiry?;
+				earliest = Some(earliest.map_or(expiry, |current: u64| current.min(expiry)));
+			}
+		}
+		Ok(earliest)
+	}
 }
 
 pub(super) fn mint_token(info: &MacaroonInfo, secret: &str) -> Result<String, &'static str> {
@@ -65,14 +77,18 @@ pub(super) fn check_request_timestamp(timestamp: u64, now: u64) -> Result<(), Ld
 	Ok(())
 }
 
-pub(super) fn check_caveat(
-	caveat: &str, method: &str, permissions: &mut BTreeSet<String>,
-) -> Result<(), LdkServerError> {
-	check_caveat_at(caveat, method, permissions, unix_time()?)
+fn parse_time_before_caveat(caveat: &str) -> Option<Result<u64, LdkServerError>> {
+	let value = caveat.strip_prefix("time-before = ")?;
+	let expiry = value
+		.parse::<u64>()
+		.ok()
+		.filter(|expiry| value == expiry.to_string())
+		.ok_or_else(|| authorization_error("Invalid expiry caveat"));
+	Some(expiry)
 }
 
-pub(super) fn check_caveat_at(
-	caveat: &str, method: &str, permissions: &mut BTreeSet<String>, now: u64,
+pub(super) fn check_caveat(
+	caveat: &str, method: &str, permissions: &mut BTreeSet<String>,
 ) -> Result<(), LdkServerError> {
 	if let Some(value) = caveat.strip_prefix("permissions = ") {
 		let allowed = validate_permissions(value.split(',').map(str::to_string).collect())
@@ -82,13 +98,8 @@ pub(super) fn check_caveat_at(
 		} else if !allowed.contains(ADMIN_PERMISSION) {
 			permissions.retain(|p| allowed.contains(p));
 		}
-	} else if let Some(value) = caveat.strip_prefix("time-before = ") {
-		let expiry =
-			value.parse::<u64>().map_err(|_| authorization_error("Invalid expiry caveat"))?;
-		if value != expiry.to_string() {
-			return Err(authorization_error("Invalid expiry caveat"));
-		}
-		if now >= expiry {
+	} else if let Some(expiry) = parse_time_before_caveat(caveat) {
+		if unix_time()? >= expiry? {
 			return Err(authorization_error("Macaroon expired"));
 		}
 	} else if let Some(value) = caveat.strip_prefix("method = ") {
@@ -180,5 +191,17 @@ mod tests {
 		for timestamp in [0, 939, 1061, u64::MAX] {
 			assert!(check_request_timestamp(timestamp, 1000).is_err());
 		}
+	}
+
+	#[test]
+	fn expiry_propagates_malformed_time_before_caveats() {
+		let info = MacaroonInfo {
+			id: "id".to_string(),
+			name: "reader".to_string(),
+			permissions: BTreeSet::new(),
+			caveats: vec!["time-before = 0123".to_string()],
+		};
+		let error = info.expiry().unwrap_err();
+		assert_eq!(error.message, "Invalid expiry caveat");
 	}
 }
