@@ -13,8 +13,9 @@ use std::str::FromStr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use e2e_tests::{
-	assert_replacement, close_channel, find_available_port, list_payments, mine_and_sync,
-	payment_for_tx, run_cli, run_cli_output, run_cli_raw, run_cli_with_config, send_bolt11_payment,
+	assert_replacement, close_channel, find_available_port, list_payments,
+	mempool_fee_rate_sat_per_vb, mempool_fee_sats_and_vsize, mine_and_sync, payment_for_tx,
+	run_cli, run_cli_output, run_cli_raw, run_cli_with_config, send_bolt11_payment,
 	setup_funded_channel, splice_txid, wait_for_channels, wait_for_event, wait_for_gossip,
 	wait_for_onchain_balance, wait_for_settled_balance, wait_for_transaction,
 	wait_for_usable_channel, wait_for_wallet_sync, LdkServerConfig, LdkServerHandle, TestBitcoind,
@@ -724,6 +725,56 @@ async fn test_cli_open_channel_with_wait() {
 }
 
 #[tokio::test]
+async fn test_cli_open_channel_with_fee_rate() {
+	let bitcoind = TestBitcoind::new();
+	let server_a = LdkServerHandle::start(&bitcoind).await;
+	let server_b = LdkServerHandle::start(&bitcoind).await;
+
+	let addr_a = server_a.client().onchain_receive(OnchainReceiveRequest {}).await.unwrap().address;
+	let addr_b = server_b.client().onchain_receive(OnchainReceiveRequest {}).await.unwrap().address;
+	bitcoind.fund_address(&addr_a, 1.0);
+	bitcoind.fund_address(&addr_b, 0.1);
+	mine_and_sync(&bitcoind, &[&server_a, &server_b], 6).await;
+	wait_for_onchain_balance(server_a.client(), Duration::from_secs(30)).await;
+	wait_for_onchain_balance(server_b.client(), Duration::from_secs(30)).await;
+
+	let addr = format!("127.0.0.1:{}", server_b.p2p_port);
+	let output = run_cli(
+		&server_a,
+		&[
+			"open-channel",
+			server_b.node_id(),
+			&addr,
+			"100000sat",
+			"--fee-rate-sat-per-vb",
+			"25",
+			"--wait",
+			"--wait-timeout",
+			"60",
+		],
+	);
+	let (txid, _) = output["funding_txo"].as_str().unwrap().split_once(':').unwrap();
+	let fee_rate = mempool_fee_rate_sat_per_vb(&bitcoind, txid).await;
+	assert!((24.0..30.0).contains(&fee_rate), "unexpected funding fee rate: {fee_rate}");
+
+	let error = server_a
+		.client()
+		.open_channel(OpenChannelRequest {
+			node_pubkey: server_b.node_id().to_string(),
+			address: addr,
+			amount: Some(open_channel_request::Amount::ChannelAmountSats(100_000)),
+			push_to_counterparty_msat: None,
+			channel_config: None,
+			announce_channel: false,
+			disable_counterparty_reserve: false,
+			fee_rate_sat_per_vb: Some(0),
+		})
+		.await
+		.unwrap_err();
+	assert_eq!(error.error_code, InvalidRequestError);
+}
+
+#[tokio::test]
 async fn test_cli_open_channel_with_wait_rejected() {
 	let bitcoind = TestBitcoind::new();
 	let server_a = LdkServerHandle::start(&bitcoind).await;
@@ -793,6 +844,7 @@ async fn test_subscribe_events_channel_state_lifecycle_pending_ready_closed() {
 			channel_config: None,
 			announce_channel: true,
 			disable_counterparty_reserve: false,
+			fee_rate_sat_per_vb: None,
 		})
 		.await
 		.unwrap();
@@ -1045,6 +1097,7 @@ async fn test_subscribe_events_channel_state_lifecycle_pending_ready_force_close
 			channel_config: None,
 			announce_channel: true,
 			disable_counterparty_reserve: false,
+			fee_rate_sat_per_vb: None,
 		})
 		.await
 		.unwrap();
@@ -1754,7 +1807,7 @@ async fn test_cli_splice_out() {
 }
 
 #[tokio::test]
-async fn test_cli_splice_out_max() {
+async fn test_cli_splice_out_max_with_fee_rate() {
 	let bitcoind = TestBitcoind::new();
 	let server_a = LdkServerHandle::start(&bitcoind).await;
 	let server_b = LdkServerHandle::start(&bitcoind).await;
@@ -1765,7 +1818,17 @@ async fn test_cli_splice_out_max() {
 	assert!(maximum_sat > 0 && maximum_sat < 100_000, "unexpected maximum: {maximum_sat}");
 
 	let mut events_a = server_a.client().subscribe_events().await.unwrap();
-	let output = run_cli(&server_a, &["splice-out", &user_channel_id, server_b.node_id(), "all"]);
+	let output = run_cli(
+		&server_a,
+		&[
+			"splice-out",
+			&user_channel_id,
+			server_b.node_id(),
+			"all",
+			"--min-fee-rate-sat-per-vb",
+			"25",
+		],
+	);
 	let address = output["address"].as_str().unwrap();
 
 	let txid = splice_txid(&mut events_a).await;
@@ -1777,9 +1840,11 @@ async fn test_cli_splice_out_max() {
 		.find(|output| output["scriptPubKey"]["address"] == address)
 		.expect("splice-out transaction does not pay the returned address");
 	let withdrawn_sat = Amount::from_btc(withdrawal["value"].as_f64().unwrap()).unwrap().to_sat();
-	// The withdrawal is the maximum less the splice transaction fee.
-	assert!(withdrawn_sat < maximum_sat, "{withdrawn_sat} >= {maximum_sat}");
-	assert!(withdrawn_sat > maximum_sat - 20_000, "{withdrawn_sat} vs {maximum_sat}");
+	// The withdrawing node pays the entire splice transaction fee out of the maximum.
+	let (fee_sat, vsize) = mempool_fee_sats_and_vsize(&bitcoind, &txid).await;
+	assert_eq!(withdrawn_sat + fee_sat, maximum_sat);
+	let fee_rate = fee_sat as f64 / vsize as f64;
+	assert!((24.0..40.0).contains(&fee_rate), "unexpected splice fee rate: {fee_rate}");
 }
 
 #[tokio::test]
@@ -1791,6 +1856,7 @@ async fn test_pending_splice_fee_bump_client_cli() {
 	let request = BumpChannelFundingFeeRequest {
 		user_channel_id: channel.clone(),
 		counterparty_node_id: peer.node_id().into(),
+		min_fee_rate_sat_per_vb: None,
 	};
 	let error = server.client().bump_channel_funding_fee(request.clone()).await.unwrap_err();
 	assert_eq!(error.error_code, LightningError);
@@ -1833,11 +1899,16 @@ async fn test_pending_splice_fee_bump_client_cli() {
 	let replacement = splice_txid(&mut events).await;
 	assert_ne!(original, replacement);
 	wait_for_transaction(&bitcoind, &replacement).await;
-	let cli = run_cli(&server, &["bump-channel-funding-fee", &channel, peer.node_id()]);
+	let cli = run_cli(
+		&server,
+		&["bump-channel-funding-fee", &channel, peer.node_id(), "--min-fee-rate-sat-per-vb", "40"],
+	);
 	assert_eq!(cli, json!({}));
 	let cli_txid = splice_txid(&mut events).await;
 	assert_ne!(replacement, cli_txid);
 	let replacement_tx = wait_for_transaction(&bitcoind, &cli_txid).await;
+	let fee_rate = mempool_fee_rate_sat_per_vb(&bitcoind, &cli_txid).await;
+	assert!((39.0..65.0).contains(&fee_rate), "unexpected bump fee rate: {fee_rate}");
 	let replacement_output = replacement_tx["vout"]
 		.as_array()
 		.unwrap()
@@ -1881,6 +1952,7 @@ async fn test_pending_splice_fee_bump_invalid_requests() {
 			.bump_channel_funding_fee(BumpChannelFundingFeeRequest {
 				user_channel_id: id.into(),
 				counterparty_node_id: server.node_id().into(),
+				min_fee_rate_sat_per_vb: None,
 			})
 			.await
 			.unwrap_err();
@@ -1892,6 +1964,7 @@ async fn test_pending_splice_fee_bump_invalid_requests() {
 			.bump_channel_funding_fee(BumpChannelFundingFeeRequest {
 				user_channel_id: "1".into(),
 				counterparty_node_id: peer.into(),
+				min_fee_rate_sat_per_vb: None,
 			})
 			.await
 			.unwrap_err();
@@ -1902,6 +1975,7 @@ async fn test_pending_splice_fee_bump_invalid_requests() {
 		.bump_channel_funding_fee(BumpChannelFundingFeeRequest {
 			user_channel_id: u128::MAX.to_string(),
 			counterparty_node_id: server.node_id().into(),
+			min_fee_rate_sat_per_vb: None,
 		})
 		.await
 		.unwrap_err();

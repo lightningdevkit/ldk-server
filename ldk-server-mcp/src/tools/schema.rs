@@ -647,6 +647,11 @@ pub fn open_channel_schema() -> Value {
 				"type": "boolean",
 				"description": "Allow the counterparty to spend all its channel balance. Cannot be set together with announce_channel"
 			},
+			"fee_rate_sat_per_vb": {
+				"type": "integer",
+				"minimum": 1,
+				"description": "Fee rate in satoshis per virtual byte for the funding transaction. If omitted, a fee rate estimate is used"
+			},
 			"channel_config": channel_config_schema()
 		},
 		"required": ["node_pubkey", "address", "channel_amount_sats"]
@@ -671,6 +676,11 @@ pub fn splice_in_schema() -> Value {
 					{"type": "string", "const": "all"}
 				],
 				"description": "The amount in satoshis to splice into the channel, or 'all' to use all available on-chain funds"
+			},
+			"min_fee_rate_sat_per_vb": {
+				"type": "integer",
+				"minimum": 1,
+				"description": "Minimum fee rate in satoshis per virtual byte for our contribution to the splice transaction. If omitted, a fee rate estimate is used"
 			}
 		},
 		"required": ["user_channel_id", "counterparty_node_id", "splice_amount_sats"]
@@ -699,6 +709,11 @@ pub fn splice_out_schema() -> Value {
 			"address": {
 				"type": "string",
 				"description": "Bitcoin address for the spliced-out funds. If not set, uses the node's on-chain wallet"
+			},
+			"min_fee_rate_sat_per_vb": {
+				"type": "integer",
+				"minimum": 1,
+				"description": "Minimum fee rate in satoshis per virtual byte for our contribution to the splice transaction. If omitted, a fee rate estimate is used"
 			}
 		},
 		"required": ["user_channel_id", "counterparty_node_id", "splice_amount_sats"]
@@ -717,6 +732,11 @@ pub fn bump_channel_funding_fee_schema() -> Value {
 			"counterparty_node_id": {
 				"type": "string",
 				"description": "The hex-encoded public key of the channel's peer"
+			},
+			"min_fee_rate_sat_per_vb": {
+				"type": "integer",
+				"minimum": 1,
+				"description": "Minimum fee rate in satoshis per virtual byte for the replacement transaction. If omitted, a fee rate estimate is used"
 			}
 		},
 		"required": ["user_channel_id", "counterparty_node_id"]

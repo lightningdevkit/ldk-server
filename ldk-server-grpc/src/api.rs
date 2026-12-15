@@ -812,6 +812,11 @@ pub struct OpenChannelRequest {
 	/// Allow the counterparty to spend all its channel balance. This cannot be set together with `announce_channel`.
 	#[prost(bool, tag = "7")]
 	pub disable_counterparty_reserve: bool,
+	/// The fee rate in satoshis per virtual byte to use for the funding transaction. With
+	/// `all_funds`, it also determines the rate at which the maximum channel amount is computed.
+	/// If unset, a fee rate estimate from the configured chain source is used.
+	#[prost(uint64, optional, tag = "9")]
+	pub fee_rate_sat_per_vb: ::core::option::Option<u64>,
 	/// Required. The funds to commit to the channel.
 	#[prost(oneof = "open_channel_request::Amount", tags = "3, 8")]
 	pub amount: ::core::option::Option<open_channel_request::Amount>,
@@ -857,6 +862,12 @@ pub struct SpliceInRequest {
 	/// The hex-encoded public key of the channel's counterparty node.
 	#[prost(string, tag = "2")]
 	pub counterparty_node_id: ::prost::alloc::string::String,
+	/// The minimum fee rate in satoshis per virtual byte for our contribution to the splice
+	/// transaction. We may pay up to 1.5 times this rate when replacing a pending splice or when
+	/// the counterparty splices concurrently. If unset, a fee rate estimate from the configured
+	/// chain source is used.
+	#[prost(uint64, optional, tag = "5")]
+	pub min_fee_rate_sat_per_vb: ::core::option::Option<u64>,
 	/// Required. The funds to splice into the channel.
 	#[prost(oneof = "splice_in_request::Amount", tags = "3, 4")]
 	pub amount: ::core::option::Option<splice_in_request::Amount>,
@@ -904,6 +915,12 @@ pub struct SpliceOutRequest {
 	/// If not set, an address from the node's on-chain wallet will be used.
 	#[prost(string, optional, tag = "3")]
 	pub address: ::core::option::Option<::prost::alloc::string::String>,
+	/// The minimum fee rate in satoshis per virtual byte for our contribution to the splice
+	/// transaction. We may pay up to 1.5 times this rate when replacing a pending splice or when
+	/// the counterparty splices concurrently. If unset, a fee rate estimate from the configured
+	/// chain source is used.
+	#[prost(uint64, optional, tag = "6")]
+	pub min_fee_rate_sat_per_vb: ::core::option::Option<u64>,
 	/// Required. The funds to splice out of the channel.
 	#[prost(oneof = "splice_out_request::Amount", tags = "4, 5")]
 	pub amount: ::core::option::Option<splice_out_request::Amount>,
@@ -940,7 +957,12 @@ pub struct SpliceOutResponse {
 }
 /// Replace a pending splice transaction with a higher-fee transaction.
 /// This does not support general channel-opening fee bumping.
-/// LDK Node selects the fee rate; callers cannot set it.
+///
+/// The splice's amount and destination are preserved. A splice-out's output is never reduced to
+/// pay the higher fee: if the channel balance cannot cover it, the on-chain wallet may fund the
+/// entire output and fee instead, leaving the channel balance unwithdrawn. The bump fails if it
+/// would spend part of the anchor reserve. Bumping a splice-in of all funds can change the
+/// amount added to the channel.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[cfg_attr(feature = "serde", serde(default))]
@@ -953,6 +975,11 @@ pub struct BumpChannelFundingFeeRequest {
 	/// The hex-encoded public key of the channel's peer.
 	#[prost(string, tag = "2")]
 	pub counterparty_node_id: ::prost::alloc::string::String,
+	/// The minimum fee rate in satoshis per virtual byte for the replacement transaction. It is
+	/// raised to the minimum RBF fee rate when required. If unset, a fee rate estimate from the
+	/// configured chain source is used.
+	#[prost(uint64, optional, tag = "3")]
+	pub min_fee_rate_sat_per_vb: ::core::option::Option<u64>,
 }
 /// The pending splice fee bump was initiated. Confirmation is asynchronous.
 /// On failure, a gRPC error status is returned, including when no splice is pending.

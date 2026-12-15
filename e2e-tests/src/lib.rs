@@ -880,6 +880,20 @@ pub async fn wait_for_transaction(bitcoind: &TestBitcoind, txid: &str) -> Value 
 	.expect("transaction did not enter the mempool")
 }
 
+/// Wait for a transaction to enter the mempool and return its fee in satoshis and its vsize.
+pub async fn mempool_fee_sats_and_vsize(bitcoind: &TestBitcoind, txid: &str) -> (u64, u64) {
+	wait_for_transaction(bitcoind, txid).await;
+	let entry: Value = bitcoind.bitcoind.client.call("getmempoolentry", &[json!(txid)]).unwrap();
+	let fee_sats = (entry["fees"]["base"].as_f64().unwrap() * 100_000_000.0).round() as u64;
+	(fee_sats, entry["vsize"].as_u64().unwrap())
+}
+
+/// Wait for a transaction to enter the mempool and return its fee rate in sat/vB.
+pub async fn mempool_fee_rate_sat_per_vb(bitcoind: &TestBitcoind, txid: &str) -> f64 {
+	let (fee_sats, vsize) = mempool_fee_sats_and_vsize(bitcoind, txid).await;
+	fee_sats as f64 / vsize as f64
+}
+
 /// Wait for the on-chain wallet to complete another sync.
 ///
 /// The pinned wallet records a replacement before its background sync sees the transaction.
@@ -1009,6 +1023,7 @@ pub async fn setup_funded_channel(
 			channel_config: None,
 			announce_channel: true,
 			disable_counterparty_reserve: false,
+			fee_rate_sat_per_vb: None,
 		})
 		.await
 		.unwrap();

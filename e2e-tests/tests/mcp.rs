@@ -327,6 +327,7 @@ async fn test_mcp_pending_splice_fee_bump() {
 			user_channel_id: channel.clone(),
 			counterparty_node_id: peer.node_id().into(),
 			amount: Some(splice_in_request::Amount::SpliceAmountSats(50_000)),
+			min_fee_rate_sat_per_vb: None,
 		})
 		.await
 		.unwrap();

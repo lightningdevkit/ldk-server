@@ -629,6 +629,11 @@ message OpenChannelRequest {
 
   // Allow the counterparty to spend all its channel balance. This cannot be set together with `announce_channel`.
   bool disable_counterparty_reserve = 7;
+
+  // The fee rate in satoshis per virtual byte to use for the funding transaction. With
+  // `all_funds`, it also determines the rate at which the maximum channel amount is computed.
+  // If unset, a fee rate estimate from the configured chain source is used.
+  optional uint64 fee_rate_sat_per_vb = 9;
 }
 
 // The response for the `OpenChannel` RPC. On failure, a gRPC error status is returned.
@@ -656,6 +661,12 @@ message SpliceInRequest {
     // Splice in all available confirmed on-chain funds, minus fees and any required Anchor channel reserves.
     AllFunds all_funds = 4;
   }
+
+  // The minimum fee rate in satoshis per virtual byte for our contribution to the splice
+  // transaction. We may pay up to 1.5 times this rate when replacing a pending splice or when
+  // the counterparty splices concurrently. If unset, a fee rate estimate from the configured
+  // chain source is used.
+  optional uint64 min_fee_rate_sat_per_vb = 5;
 }
 
 // The response for the `SpliceIn` RPC. On failure, a gRPC error status is returned.
@@ -688,6 +699,12 @@ message SpliceOutRequest {
     // retains its required reserve.
     AllFunds all_funds = 5;
   }
+
+  // The minimum fee rate in satoshis per virtual byte for our contribution to the splice
+  // transaction. We may pay up to 1.5 times this rate when replacing a pending splice or when
+  // the counterparty splices concurrently. If unset, a fee rate estimate from the configured
+  // chain source is used.
+  optional uint64 min_fee_rate_sat_per_vb = 6;
 }
 
 // The response for the `SpliceOut` RPC. On failure, a gRPC error status is returned.
@@ -699,13 +716,23 @@ message SpliceOutResponse {
 
 // Replace a pending splice transaction with a higher-fee transaction.
 // This does not support general channel-opening fee bumping.
-// LDK Node selects the fee rate; callers cannot set it.
+//
+// The splice's amount and destination are preserved. A splice-out's output is never reduced to
+// pay the higher fee: if the channel balance cannot cover it, the on-chain wallet may fund the
+// entire output and fee instead, leaving the channel balance unwithdrawn. The bump fails if it
+// would spend part of the anchor reserve. Bumping a splice-in of all funds can change the
+// amount added to the channel.
 message BumpChannelFundingFeeRequest {
   // The local user channel ID as a decimal u128 string.
   string user_channel_id = 1;
 
   // The hex-encoded public key of the channel's peer.
   string counterparty_node_id = 2;
+
+  // The minimum fee rate in satoshis per virtual byte for the replacement transaction. It is
+  // raised to the minimum RBF fee rate when required. If unset, a fee rate estimate from the
+  // configured chain source is used.
+  optional uint64 min_fee_rate_sat_per_vb = 3;
 }
 
 // The pending splice fee bump was initiated. Confirmation is asynchronous.
@@ -1357,8 +1384,9 @@ service LightningNode {
   rpc SpliceIn(SpliceInRequest) returns (SpliceInResponse);
   // Splice funds out of a channel.
   rpc SpliceOut(SpliceOutRequest) returns (SpliceOutResponse);
-  // Bump the fee of a pending splice.
-  // Channel-open funding transactions and caller-selected fee rates are not supported.
+  // Bump the fee of a pending splice. The request's `min_fee_rate_sat_per_vb` optionally sets
+  // the minimum fee rate of the replacement transaction.
+  // Channel-open funding transactions are not supported.
   rpc BumpChannelFundingFee(BumpChannelFundingFeeRequest) returns (BumpChannelFundingFeeResponse);
   // Update the config for a channel.
   rpc UpdateChannelConfig(UpdateChannelConfigRequest) returns (UpdateChannelConfigResponse);

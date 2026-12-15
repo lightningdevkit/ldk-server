@@ -671,6 +671,15 @@ mod tests {
 		let request: BumpChannelFundingFeeRequest = parse_request(args).unwrap();
 		assert_eq!(request.user_channel_id, u128::MAX.to_string());
 		assert_eq!(request.counterparty_node_id, "peer");
+		assert_eq!(request.min_fee_rate_sat_per_vb, None);
+
+		let args = json!({
+			"user_channel_id": "42",
+			"counterparty_node_id": "peer",
+			"min_fee_rate_sat_per_vb": 12
+		});
+		let request: BumpChannelFundingFeeRequest = parse_request(args).unwrap();
+		assert_eq!(request.min_fee_rate_sat_per_vb, Some(12));
 	}
 
 	#[test]
@@ -679,12 +688,14 @@ mod tests {
 			json!({
 				"user_channel_id": "42",
 				"counterparty_node_id": NODE_PUBKEY,
-				"splice_amount_sats": "all"
+				"splice_amount_sats": "all",
+				"min_fee_rate_sat_per_vb": 3
 			}),
 			"splice_amount_sats",
 		)
 		.unwrap();
 		assert!(matches!(request.amount, Some(splice_out_request::Amount::AllFunds(_))));
+		assert_eq!(request.min_fee_rate_sat_per_vb, Some(3));
 
 		let request: SpliceOutRequest = parse_request_with_amount(
 			json!({

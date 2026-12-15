@@ -322,6 +322,7 @@ async fn test_postgres_persistence_and_sqlite_interoperability() {
 			channel_config: None,
 			announce_channel: false,
 			disable_counterparty_reserve: false,
+			fee_rate_sat_per_vb: None,
 		})
 		.await
 		.unwrap()

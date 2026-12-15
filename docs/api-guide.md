@@ -248,7 +248,7 @@ a channel just-in-time when the invoice is paid.
 
 | RPC                     | Description                                                            |
 | ----------------------- | ---------------------------------------------------------------------- |
-| `OpenChannel`           | Open a new outbound channel (with optional push amount and fee config) |
+| `OpenChannel`           | Open a new outbound channel (with optional push amount, funding fee rate, and fee config) |
 | `CloseChannel`          | Cooperatively close a channel                                          |
 | `ForceCloseChannel`     | Force-close a channel unilaterally                                     |
 | `SpliceIn`              | Add on-chain funds to an existing channel                              |
@@ -260,10 +260,22 @@ a channel just-in-time when the invoice is paid.
 `SpliceOut` with `all_funds` withdraws the channel's `next_splice_out_maximum_sat`, as reported by
 `ListChannels`, less the splice transaction fee. The channel stays open and keeps its reserve.
 
+`OpenChannel` accepts an optional `fee_rate_sat_per_vb` for the funding transaction. `SpliceIn`,
+`SpliceOut`, and `BumpChannelFundingFee` accept an optional `min_fee_rate_sat_per_vb` for this
+node's contribution to the splice transaction; up to 1.5 times that rate may be paid when a
+pending splice is replaced or the counterparty splices concurrently. Without them, a fee rate
+estimate from the chain source is used.
+
 > [!NOTE]
-> `BumpChannelFundingFee` supports pending splices only. It preserves the splice amount and
-> destination, and LDK Node selects the fee rate. General channel-opening fee bumps and
-> caller-selected splice fee rates are not supported.
+> `BumpChannelFundingFee` supports pending splices only. General channel-opening fee bumps are
+> not supported.
+
+A fee bump preserves the splice's amount and destination. For a splice-out, including one of
+`all_funds`, the withdrawal output is never reduced to pay the higher fee: if the channel balance
+cannot cover it, the on-chain wallet may fund the entire output and fee instead, leaving the
+channel balance unwithdrawn. The bump fails if it would spend part of the anchor reserve. A
+`SpliceIn` of `all_funds` has no amount to preserve, so bumping it can change how much is added
+to the channel.
 
 Call it on the node that contributed to the splice, using the channel's `user_channel_id` and
 `counterparty_node_id`. A channel with no pending splice returns an error. An empty response means
