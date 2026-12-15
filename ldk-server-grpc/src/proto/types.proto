@@ -697,6 +697,99 @@ message Channel {
   // splice. `SpliceOut` takes the destination output value, so its amount plus fees must fit
   // within this maximum. The maximum may change as channel state or fee estimates change.
   uint64 next_splice_out_maximum_sat = 35;
+
+  // The HTLCs the counterparty offered us that are pending on this channel.
+  repeated InboundHtlcDetails pending_inbound_htlcs = 36;
+
+  // The HTLCs we offered the counterparty that are pending on this channel.
+  repeated OutboundHtlcDetails pending_outbound_htlcs = 37;
+
+  // The current total dust exposure on this channel, in millisatoshis.
+  //
+  // This is the maximum of the dust exposure on the holder and counterparty commitment
+  // transactions. It includes pending HTLCs below the dust threshold and the portion of
+  // commitment transaction fees that contributes to dust exposure. It is compared against the
+  // channel config's `max_dust_htlc_exposure` when determining whether new HTLCs can be
+  // accepted or offered on this channel.
+  optional uint64 current_dust_exposure_msat = 38;
+}
+
+// The state of an HTLC the counterparty offered us.
+enum InboundHtlcState {
+  INBOUND_HTLC_STATE_UNSPECIFIED = 0;
+  // The counterparty added the HTLC and we are waiting for them to revoke their previous
+  // commitment before it is fully committed.
+  INBOUND_HTLC_STATE_AWAITING_REMOTE_REVOKE_TO_ADD = 1;
+  // The HTLC is included in both commitment transactions and can be forwarded, claimed, or
+  // failed.
+  INBOUND_HTLC_STATE_COMMITTED = 2;
+  // We fulfilled the HTLC and are waiting for the counterparty to revoke before it is removed.
+  INBOUND_HTLC_STATE_AWAITING_REMOTE_REVOKE_TO_REMOVE_FULFILL = 3;
+  // We failed the HTLC and are waiting for the counterparty to revoke before it is removed.
+  INBOUND_HTLC_STATE_AWAITING_REMOTE_REVOKE_TO_REMOVE_FAIL = 4;
+}
+
+// The state of an HTLC we offered the counterparty.
+enum OutboundHtlcState {
+  OUTBOUND_HTLC_STATE_UNSPECIFIED = 0;
+  // We added the HTLC and are waiting for the counterparty to revoke their previous commitment
+  // before it is fully committed.
+  OUTBOUND_HTLC_STATE_AWAITING_REMOTE_REVOKE_TO_ADD = 1;
+  // The HTLC is included in both commitment transactions and awaits resolution by the
+  // counterparty.
+  OUTBOUND_HTLC_STATE_COMMITTED = 2;
+  // The counterparty fulfilled the HTLC and we are waiting for the removal to be committed.
+  OUTBOUND_HTLC_STATE_AWAITING_REMOTE_REVOKE_TO_REMOVE_SUCCESS = 3;
+  // The counterparty failed the HTLC and we are waiting for the removal to be committed.
+  OUTBOUND_HTLC_STATE_AWAITING_REMOTE_REVOKE_TO_REMOVE_FAILURE = 4;
+}
+
+// Details of a pending HTLC the counterparty offered us.
+message InboundHtlcDetails {
+  // The HTLC ID, unique per channel and direction.
+  uint64 htlc_id = 1;
+
+  // The amount of the HTLC in millisatoshis.
+  uint64 amount_msat = 2;
+
+  // The block height at which the HTLC expires.
+  uint32 cltv_expiry = 3;
+
+  // The hex-encoded payment hash of the HTLC.
+  string payment_hash = 4;
+
+  // The state of the HTLC. Unset if the state is not known to this version.
+  optional InboundHtlcState state = 5;
+
+  // Whether the HTLC is below the dust limit and therefore has no output on the commitment
+  // transaction. Dust HTLCs cannot be claimed on-chain if the channel is force-closed.
+  bool is_dust = 6;
+}
+
+// Details of a pending HTLC we offered the counterparty.
+message OutboundHtlcDetails {
+  // The HTLC ID, unique per channel and direction. Unset while the HTLC has yet to be
+  // assigned an ID, i.e., before it is sent to the counterparty.
+  optional uint64 htlc_id = 1;
+
+  // The amount of the HTLC in millisatoshis.
+  uint64 amount_msat = 2;
+
+  // The block height at which the HTLC expires.
+  uint32 cltv_expiry = 3;
+
+  // The hex-encoded payment hash of the HTLC.
+  string payment_hash = 4;
+
+  // The state of the HTLC. Unset if the state is not known to this version.
+  optional OutboundHtlcState state = 5;
+
+  // The extra fee in millisatoshis being skimmed off the top of the HTLC, if any.
+  optional uint64 skimmed_fee_msat = 6;
+
+  // Whether the HTLC is below the dust limit and therefore has no output on the commitment
+  // transaction. Dust HTLCs cannot be claimed on-chain if the channel is force-closed.
+  bool is_dust = 7;
 }
 
 // ChannelConfig represents the configuration settings for a channel in a Lightning Network node.

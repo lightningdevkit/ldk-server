@@ -255,7 +255,7 @@ a channel just-in-time when the invoice is paid.
 | `SpliceOut`             | Remove a given amount, or the maximum available, from a channel back on-chain |
 | `BumpChannelFundingFee` | Raise the fee of a pending splice transaction                          |
 | `UpdateChannelConfig`   | Update forwarding fees and CLTV expiry delta                           |
-| `ListChannels`          | List all channels with balances and configuration                      |
+| `ListChannels`          | List all channels with balances, configuration, and pending HTLCs      |
 
 `SpliceOut` with `all_funds` withdraws the channel's `next_splice_out_maximum_sat`, as reported by
 `ListChannels`, less the splice transaction fee. The channel stays open and keeps its reserve.

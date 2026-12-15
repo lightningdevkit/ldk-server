@@ -25,8 +25,9 @@ use ldk_node::payment::{
 	PaymentKind, PaymentStatus, TransactionType as LdkTransactionType,
 };
 use ldk_node::{
-	ChannelDetails, ChannelShutdownState, LightningBalance, PeerDetails, PendingSweepBalance,
-	ReserveType,
+	ChannelDetails, ChannelShutdownState, InboundHTLCDetails, InboundHTLCStateDetails,
+	LightningBalance, OutboundHTLCDetails, OutboundHTLCStateDetails, PeerDetails,
+	PendingSweepBalance, ReserveType,
 };
 use ldk_server_grpc::types::confirmation_status::Status::{Confirmed, Unconfirmed};
 use ldk_server_grpc::types::lightning_balance::BalanceType::{
@@ -47,8 +48,9 @@ use ldk_server_grpc::types::transaction_type::Kind::{
 use ldk_server_grpc::types::{
 	bolt11_invoice_description, AnchorBump, Channel, ChannelForwardingStats,
 	ChannelPairForwardingStats, ChannelShutdownState as ProtoChannelShutdownState, Claim,
-	CooperativeClose, Feature, ForwardedPayment, Funding, InteractiveFunding, OutPoint, Payment,
-	Peer, ReserveType as ProtoReserveType, Sweep, TransactionChannel,
+	CooperativeClose, Feature, ForwardedPayment, Funding, InboundHtlcDetails, InboundHtlcState,
+	InteractiveFunding, OutPoint, OutboundHtlcDetails, OutboundHtlcState, Payment, Peer,
+	ReserveType as ProtoReserveType, Sweep, TransactionChannel,
 	TransactionType as ProtoTransactionType, UnilateralClose,
 };
 
@@ -150,6 +152,64 @@ pub(crate) fn channel_to_proto(channel: ChannelDetails) -> Channel {
 		channel_type,
 		counterparty_features,
 		next_splice_out_maximum_sat: channel.next_splice_out_maximum_sat,
+		pending_inbound_htlcs: channel
+			.pending_inbound_htlcs
+			.into_iter()
+			.map(inbound_htlc_details_to_proto)
+			.collect(),
+		pending_outbound_htlcs: channel
+			.pending_outbound_htlcs
+			.into_iter()
+			.map(outbound_htlc_details_to_proto)
+			.collect(),
+		current_dust_exposure_msat: channel.current_dust_exposure_msat,
+	}
+}
+
+fn inbound_htlc_details_to_proto(htlc: InboundHTLCDetails) -> InboundHtlcDetails {
+	let state = htlc.state.map(|state| match state {
+		InboundHTLCStateDetails::AwaitingRemoteRevokeToAdd => {
+			InboundHtlcState::AwaitingRemoteRevokeToAdd
+		},
+		InboundHTLCStateDetails::Committed => InboundHtlcState::Committed,
+		InboundHTLCStateDetails::AwaitingRemoteRevokeToRemoveFulfill => {
+			InboundHtlcState::AwaitingRemoteRevokeToRemoveFulfill
+		},
+		InboundHTLCStateDetails::AwaitingRemoteRevokeToRemoveFail => {
+			InboundHtlcState::AwaitingRemoteRevokeToRemoveFail
+		},
+	});
+	InboundHtlcDetails {
+		htlc_id: htlc.htlc_id,
+		amount_msat: htlc.amount_msat,
+		cltv_expiry: htlc.cltv_expiry,
+		payment_hash: htlc.payment_hash.to_string(),
+		state: state.map(|state| state as i32),
+		is_dust: htlc.is_dust,
+	}
+}
+
+fn outbound_htlc_details_to_proto(htlc: OutboundHTLCDetails) -> OutboundHtlcDetails {
+	let state = htlc.state.map(|state| match state {
+		OutboundHTLCStateDetails::AwaitingRemoteRevokeToAdd => {
+			OutboundHtlcState::AwaitingRemoteRevokeToAdd
+		},
+		OutboundHTLCStateDetails::Committed => OutboundHtlcState::Committed,
+		OutboundHTLCStateDetails::AwaitingRemoteRevokeToRemoveSuccess => {
+			OutboundHtlcState::AwaitingRemoteRevokeToRemoveSuccess
+		},
+		OutboundHTLCStateDetails::AwaitingRemoteRevokeToRemoveFailure => {
+			OutboundHtlcState::AwaitingRemoteRevokeToRemoveFailure
+		},
+	});
+	OutboundHtlcDetails {
+		htlc_id: htlc.htlc_id,
+		amount_msat: htlc.amount_msat,
+		cltv_expiry: htlc.cltv_expiry,
+		payment_hash: htlc.payment_hash.to_string(),
+		state: state.map(|state| state as i32),
+		skimmed_fee_msat: htlc.skimmed_fee_msat,
+		is_dust: htlc.is_dust,
 	}
 }
 

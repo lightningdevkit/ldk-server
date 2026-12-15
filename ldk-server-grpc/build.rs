@@ -75,6 +75,14 @@ fn generate_protos() {
 			"#[cfg_attr(feature = \"serde\", serde(serialize_with = \"crate::serde_utils::serialize_payment_failure_reason\"))]",
 		)
 		.field_attribute(
+			"types.InboundHtlcDetails.state",
+			"#[cfg_attr(feature = \"serde\", serde(serialize_with = \"crate::serde_utils::serialize_inbound_htlc_state\"))]",
+		)
+		.field_attribute(
+			"types.OutboundHtlcDetails.state",
+			"#[cfg_attr(feature = \"serde\", serde(serialize_with = \"crate::serde_utils::serialize_outbound_htlc_state\"))]",
+		)
+		.field_attribute(
 			"types.ClaimableAwaitingConfirmations.source",
 			"#[cfg_attr(feature = \"serde\", serde(serialize_with = \"crate::serde_utils::serialize_balance_source\"))]",
 		)

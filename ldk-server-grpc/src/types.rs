@@ -809,6 +809,87 @@ pub struct Channel {
 	/// within this maximum. The maximum may change as channel state or fee estimates change.
 	#[prost(uint64, tag = "35")]
 	pub next_splice_out_maximum_sat: u64,
+	/// The HTLCs the counterparty offered us that are pending on this channel.
+	#[prost(message, repeated, tag = "36")]
+	pub pending_inbound_htlcs: ::prost::alloc::vec::Vec<InboundHtlcDetails>,
+	/// The HTLCs we offered the counterparty that are pending on this channel.
+	#[prost(message, repeated, tag = "37")]
+	pub pending_outbound_htlcs: ::prost::alloc::vec::Vec<OutboundHtlcDetails>,
+	/// The current total dust exposure on this channel, in millisatoshis.
+	///
+	/// This is the maximum of the dust exposure on the holder and counterparty commitment
+	/// transactions. It includes pending HTLCs below the dust threshold and the portion of
+	/// commitment transaction fees that contributes to dust exposure. It is compared against the
+	/// channel config's `max_dust_htlc_exposure` when determining whether new HTLCs can be
+	/// accepted or offered on this channel.
+	#[prost(uint64, optional, tag = "38")]
+	pub current_dust_exposure_msat: ::core::option::Option<u64>,
+}
+/// Details of a pending HTLC the counterparty offered us.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[cfg_attr(feature = "serde", serde(default))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct InboundHtlcDetails {
+	/// The HTLC ID, unique per channel and direction.
+	#[prost(uint64, tag = "1")]
+	pub htlc_id: u64,
+	/// The amount of the HTLC in millisatoshis.
+	#[prost(uint64, tag = "2")]
+	pub amount_msat: u64,
+	/// The block height at which the HTLC expires.
+	#[prost(uint32, tag = "3")]
+	pub cltv_expiry: u32,
+	/// The hex-encoded payment hash of the HTLC.
+	#[prost(string, tag = "4")]
+	pub payment_hash: ::prost::alloc::string::String,
+	/// The state of the HTLC. Unset if the state is not known to this version.
+	#[prost(enumeration = "InboundHtlcState", optional, tag = "5")]
+	#[cfg_attr(
+		feature = "serde",
+		serde(serialize_with = "crate::serde_utils::serialize_inbound_htlc_state")
+	)]
+	pub state: ::core::option::Option<i32>,
+	/// Whether the HTLC is below the dust limit and therefore has no output on the commitment
+	/// transaction. Dust HTLCs cannot be claimed on-chain if the channel is force-closed.
+	#[prost(bool, tag = "6")]
+	pub is_dust: bool,
+}
+/// Details of a pending HTLC we offered the counterparty.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[cfg_attr(feature = "serde", serde(default))]
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct OutboundHtlcDetails {
+	/// The HTLC ID, unique per channel and direction. Unset while the HTLC has yet to be
+	/// assigned an ID, i.e., before it is sent to the counterparty.
+	#[prost(uint64, optional, tag = "1")]
+	pub htlc_id: ::core::option::Option<u64>,
+	/// The amount of the HTLC in millisatoshis.
+	#[prost(uint64, tag = "2")]
+	pub amount_msat: u64,
+	/// The block height at which the HTLC expires.
+	#[prost(uint32, tag = "3")]
+	pub cltv_expiry: u32,
+	/// The hex-encoded payment hash of the HTLC.
+	#[prost(string, tag = "4")]
+	pub payment_hash: ::prost::alloc::string::String,
+	/// The state of the HTLC. Unset if the state is not known to this version.
+	#[prost(enumeration = "OutboundHtlcState", optional, tag = "5")]
+	#[cfg_attr(
+		feature = "serde",
+		serde(serialize_with = "crate::serde_utils::serialize_outbound_htlc_state")
+	)]
+	pub state: ::core::option::Option<i32>,
+	/// The extra fee in millisatoshis being skimmed off the top of the HTLC, if any.
+	#[prost(uint64, optional, tag = "6")]
+	pub skimmed_fee_msat: ::core::option::Option<u64>,
+	/// Whether the HTLC is below the dust limit and therefore has no output on the commitment
+	/// transaction. Dust HTLCs cannot be claimed on-chain if the channel is force-closed.
+	#[prost(bool, tag = "7")]
+	pub is_dust: bool,
 }
 /// ChannelConfig represents the configuration settings for a channel in a Lightning Network node.
 /// See more: <https://docs.rs/lightning/latest/lightning/util/config/struct.ChannelConfig.html>
@@ -1810,6 +1891,118 @@ impl ReserveType {
 			"RESERVE_TYPE_ADAPTIVE" => Some(Self::Adaptive),
 			"RESERVE_TYPE_TRUSTED_PEERS_NO_RESERVE" => Some(Self::TrustedPeersNoReserve),
 			"RESERVE_TYPE_LEGACY" => Some(Self::Legacy),
+			_ => None,
+		}
+	}
+}
+/// The state of an HTLC the counterparty offered us.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum InboundHtlcState {
+	Unspecified = 0,
+	/// The counterparty added the HTLC and we are waiting for them to revoke their previous
+	/// commitment before it is fully committed.
+	AwaitingRemoteRevokeToAdd = 1,
+	/// The HTLC is included in both commitment transactions and can be forwarded, claimed, or
+	/// failed.
+	Committed = 2,
+	/// We fulfilled the HTLC and are waiting for the counterparty to revoke before it is removed.
+	AwaitingRemoteRevokeToRemoveFulfill = 3,
+	/// We failed the HTLC and are waiting for the counterparty to revoke before it is removed.
+	AwaitingRemoteRevokeToRemoveFail = 4,
+}
+impl InboundHtlcState {
+	/// String value of the enum field names used in the ProtoBuf definition.
+	///
+	/// The values are not transformed in any way and thus are considered stable
+	/// (if the ProtoBuf definition does not change) and safe for programmatic use.
+	pub fn as_str_name(&self) -> &'static str {
+		match self {
+			InboundHtlcState::Unspecified => "INBOUND_HTLC_STATE_UNSPECIFIED",
+			InboundHtlcState::AwaitingRemoteRevokeToAdd => {
+				"INBOUND_HTLC_STATE_AWAITING_REMOTE_REVOKE_TO_ADD"
+			},
+			InboundHtlcState::Committed => "INBOUND_HTLC_STATE_COMMITTED",
+			InboundHtlcState::AwaitingRemoteRevokeToRemoveFulfill => {
+				"INBOUND_HTLC_STATE_AWAITING_REMOTE_REVOKE_TO_REMOVE_FULFILL"
+			},
+			InboundHtlcState::AwaitingRemoteRevokeToRemoveFail => {
+				"INBOUND_HTLC_STATE_AWAITING_REMOTE_REVOKE_TO_REMOVE_FAIL"
+			},
+		}
+	}
+	/// Creates an enum from field names used in the ProtoBuf definition.
+	pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+		match value {
+			"INBOUND_HTLC_STATE_UNSPECIFIED" => Some(Self::Unspecified),
+			"INBOUND_HTLC_STATE_AWAITING_REMOTE_REVOKE_TO_ADD" => {
+				Some(Self::AwaitingRemoteRevokeToAdd)
+			},
+			"INBOUND_HTLC_STATE_COMMITTED" => Some(Self::Committed),
+			"INBOUND_HTLC_STATE_AWAITING_REMOTE_REVOKE_TO_REMOVE_FULFILL" => {
+				Some(Self::AwaitingRemoteRevokeToRemoveFulfill)
+			},
+			"INBOUND_HTLC_STATE_AWAITING_REMOTE_REVOKE_TO_REMOVE_FAIL" => {
+				Some(Self::AwaitingRemoteRevokeToRemoveFail)
+			},
+			_ => None,
+		}
+	}
+}
+/// The state of an HTLC we offered the counterparty.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum OutboundHtlcState {
+	Unspecified = 0,
+	/// We added the HTLC and are waiting for the counterparty to revoke their previous commitment
+	/// before it is fully committed.
+	AwaitingRemoteRevokeToAdd = 1,
+	/// The HTLC is included in both commitment transactions and awaits resolution by the
+	/// counterparty.
+	Committed = 2,
+	/// The counterparty fulfilled the HTLC and we are waiting for the removal to be committed.
+	AwaitingRemoteRevokeToRemoveSuccess = 3,
+	/// The counterparty failed the HTLC and we are waiting for the removal to be committed.
+	AwaitingRemoteRevokeToRemoveFailure = 4,
+}
+impl OutboundHtlcState {
+	/// String value of the enum field names used in the ProtoBuf definition.
+	///
+	/// The values are not transformed in any way and thus are considered stable
+	/// (if the ProtoBuf definition does not change) and safe for programmatic use.
+	pub fn as_str_name(&self) -> &'static str {
+		match self {
+			OutboundHtlcState::Unspecified => "OUTBOUND_HTLC_STATE_UNSPECIFIED",
+			OutboundHtlcState::AwaitingRemoteRevokeToAdd => {
+				"OUTBOUND_HTLC_STATE_AWAITING_REMOTE_REVOKE_TO_ADD"
+			},
+			OutboundHtlcState::Committed => "OUTBOUND_HTLC_STATE_COMMITTED",
+			OutboundHtlcState::AwaitingRemoteRevokeToRemoveSuccess => {
+				"OUTBOUND_HTLC_STATE_AWAITING_REMOTE_REVOKE_TO_REMOVE_SUCCESS"
+			},
+			OutboundHtlcState::AwaitingRemoteRevokeToRemoveFailure => {
+				"OUTBOUND_HTLC_STATE_AWAITING_REMOTE_REVOKE_TO_REMOVE_FAILURE"
+			},
+		}
+	}
+	/// Creates an enum from field names used in the ProtoBuf definition.
+	pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+		match value {
+			"OUTBOUND_HTLC_STATE_UNSPECIFIED" => Some(Self::Unspecified),
+			"OUTBOUND_HTLC_STATE_AWAITING_REMOTE_REVOKE_TO_ADD" => {
+				Some(Self::AwaitingRemoteRevokeToAdd)
+			},
+			"OUTBOUND_HTLC_STATE_COMMITTED" => Some(Self::Committed),
+			"OUTBOUND_HTLC_STATE_AWAITING_REMOTE_REVOKE_TO_REMOVE_SUCCESS" => {
+				Some(Self::AwaitingRemoteRevokeToRemoveSuccess)
+			},
+			"OUTBOUND_HTLC_STATE_AWAITING_REMOTE_REVOKE_TO_REMOVE_FAILURE" => {
+				Some(Self::AwaitingRemoteRevokeToRemoveFailure)
+			},
 			_ => None,
 		}
 	}

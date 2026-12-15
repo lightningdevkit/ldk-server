@@ -68,6 +68,8 @@ stringify_opt_enum_serializer!(
 	serialize_payment_failure_reason,
 	crate::events::PaymentFailureReason
 );
+stringify_opt_enum_serializer!(serialize_inbound_htlc_state, crate::types::InboundHtlcState);
+stringify_opt_enum_serializer!(serialize_outbound_htlc_state, crate::types::OutboundHtlcState);
 
 /// Serializes `Option<prost::bytes::Bytes>` as a hex string (or null).
 pub fn serialize_opt_bytes_hex<S>(

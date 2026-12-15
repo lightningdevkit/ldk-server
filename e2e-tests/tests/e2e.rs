@@ -2377,6 +2377,15 @@ async fn test_hodl_invoice_claim() {
 
 		assert_eq!(claimable_event.claimable_amount_msat, 10_000_000);
 
+		let channels = server_b.client().list_channels(ListChannelsRequest {}).await.unwrap();
+		let pending_htlcs = &channels.channels[0].pending_inbound_htlcs;
+		assert!(
+			pending_htlcs
+				.iter()
+				.any(|htlc| htlc.payment_hash == payment_hash_hex && htlc.amount_msat == 10_000_000),
+			"held payment missing from pending inbound HTLCs: {pending_htlcs:?}"
+		);
+
 		if *try_wrong_preimage {
 			let error = server_b
 				.client()
