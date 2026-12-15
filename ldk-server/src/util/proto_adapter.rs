@@ -342,7 +342,13 @@ pub(crate) fn payment_kind_to_proto(
 			}
 		},
 		PaymentKind::Bolt12Offer {
-			hash, preimage, secret, offer_id, payer_note, quantity, ..
+			hash,
+			preimage,
+			secret,
+			offer_id,
+			payer_note,
+			quantity,
+			counterparty_skimmed_fee_msat,
 		} => ldk_server_grpc::types::PaymentKind {
 			kind: Some(Bolt12Offer(ldk_server_grpc::types::Bolt12Offer {
 				hash: hash.map(|h| h.to_string()),
@@ -351,6 +357,7 @@ pub(crate) fn payment_kind_to_proto(
 				offer_id: offer_id.0.to_lower_hex_string(),
 				payer_note: payer_note.map(|s| s.to_string()),
 				quantity,
+				counterparty_skimmed_fee_msat,
 			})),
 		},
 		PaymentKind::Bolt12Refund { hash, preimage, secret, payer_note, quantity } => {
