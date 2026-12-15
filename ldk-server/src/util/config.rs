@@ -87,6 +87,7 @@ pub struct Config {
 	pub metrics_password: Option<String>,
 	pub tor_config: Option<TorConfig>,
 	pub hrn_config: HumanReadableNamesConfig,
+	pub lsps2_max_total_lsp_fee_limit_msat: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -607,6 +608,9 @@ impl ConfigBuilder {
 			LdkNodeStorageConfig::Sqlite
 		};
 
+		let lsps2_max_total_lsp_fee_limit_msat =
+			self.lsps.as_ref().and_then(|liquidity| liquidity.lsps2_max_total_lsp_fee_limit_msat);
+
 		let lsps_client_config = self
 			.lsps
 			.as_ref()
@@ -744,6 +748,7 @@ impl ConfigBuilder {
 			metrics_password,
 			tor_config: tor_proxy_address.map(|proxy_address| TorConfig { proxy_address }),
 			hrn_config,
+			lsps2_max_total_lsp_fee_limit_msat,
 		})
 	}
 }
@@ -1052,6 +1057,7 @@ fn build_probing_config(config: Option<ProbingTomlConfig>) -> io::Result<Option<
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct LiquidityConfig {
+	lsps2_max_total_lsp_fee_limit_msat: Option<u64>,
 	lsps_client: Option<Vec<LSPSClientTomlConfig>>,
 	lsps2_service: Option<LSPS2ServiceTomlConfig>,
 }
@@ -1767,6 +1773,7 @@ mod tests {
 				proxy_address: SocketAddress::from_str("127.0.0.1:9050").unwrap(),
 			}),
 			hrn_config: HumanReadableNamesConfig::default(),
+			lsps2_max_total_lsp_fee_limit_msat: None,
 		};
 
 		assert_eq!(config.listening_addrs, expected.listening_addrs);
@@ -2692,6 +2699,7 @@ mod tests {
 			metrics_password: None,
 			tor_config: None,
 			hrn_config: HumanReadableNamesConfig::default(),
+			lsps2_max_total_lsp_fee_limit_msat: None,
 			log_max_size_bytes: 50 * 1024 * 1024,
 			log_rotation_interval_secs: 24 * 60 * 60,
 			log_max_files: 5,
@@ -2833,6 +2841,7 @@ mod tests {
 				proxy_address: SocketAddress::from_str("127.0.0.1:9050").unwrap(),
 			}),
 			hrn_config: HumanReadableNamesConfig::default(),
+			lsps2_max_total_lsp_fee_limit_msat: None,
 			log_max_size_bytes: 50 * 1024 * 1024,
 			log_rotation_interval_secs: 24 * 60 * 60,
 			log_max_files: 5,
@@ -3346,6 +3355,49 @@ mod tests {
 		assert_eq!(args_config.probing_max_locked_msat, Some(500_000));
 		assert_eq!(args_config.probing_diversity_penalty_msat, Some(250));
 		assert_eq!(args_config.probing_cooldown_secs, Some(1800));
+	}
+
+	fn load_node_toml(file_name: &str, node_options: &str, extra: &str) -> io::Result<Config> {
+		let storage_path = std::env::temp_dir();
+		let toml_config = format!(
+			r#"
+			[node]
+			network = "regtest"
+			{}
+
+			[bitcoind]
+			rpc_address = "127.0.0.1:8332"
+			rpc_user = "user"
+			rpc_password = "password"
+			{}
+			{}"#,
+			node_options,
+			extra,
+			lsps2_service_config_for_feature()
+		);
+		fs::write(storage_path.join(file_name), toml_config).unwrap();
+		let mut args_config = empty_args_config();
+		args_config.config_file = Some(storage_path.join(file_name).to_string_lossy().to_string());
+		load_config(&args_config)
+	}
+
+	#[test]
+	fn test_lsps2_max_total_lsp_fee_limit() {
+		let file_name = "test_lsps2_max_total_lsp_fee_limit.toml";
+		assert_eq!(
+			load_node_toml(file_name, "", "").unwrap().lsps2_max_total_lsp_fee_limit_msat,
+			None
+		);
+		assert_eq!(
+			load_node_toml(
+				file_name,
+				"",
+				"[liquidity]\nlsps2_max_total_lsp_fee_limit_msat = 5000000"
+			)
+			.unwrap()
+			.lsps2_max_total_lsp_fee_limit_msat,
+			Some(5_000_000)
+		);
 	}
 
 	#[test]
