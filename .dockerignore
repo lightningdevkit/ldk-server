@@ -20,3 +20,4 @@ bacon.toml
 *.md
 !ldk-server-client/README.md
 !ldk-server-grpc/README.md
+!ldk-server-macaroons/README.md
