@@ -18,6 +18,9 @@ use log::{error, Level, LevelFilter, Log, Metadata, Record};
 
 use crate::util::create_dir_all_private;
 
+/// Format of the timestamp suffix [`ServerLogger::rotate`] appends to archived log files.
+const ROTATED_LOG_TIMESTAMP_FORMAT: &str = "%Y-%m-%dT%H-%M-%SZ";
+
 struct LoggerState {
 	file: LineWriter<File>,
 	bytes_written: usize,
@@ -140,7 +143,7 @@ impl ServerLogger {
 			return Ok(());
 		};
 
-		let now = chrono::Utc::now().format("%Y-%m-%dT%H-%M-%SZ").to_string();
+		let now = chrono::Utc::now().format(ROTATED_LOG_TIMESTAMP_FORMAT).to_string();
 		let mut new_path = log_file_path.to_path_buf().into_os_string();
 		new_path.push(".");
 		new_path.push(now);
@@ -282,26 +285,23 @@ fn cleanup_old_logs(log_file_path: &Path, max_files: usize) -> io::Result<()> {
 
 	let rotated_prefix = format!("{}.", file_name);
 
+	// Only consider regular files whose names `rotate` could have produced, so that unrelated
+	// files and directories are never deleted and never take up a retention slot.
 	let mut entries: Vec<_> = fs::read_dir(parent)?
 		.filter_map(|entry| entry.ok())
+		.filter(|entry| entry.file_type().is_ok_and(|file_type| file_type.is_file()))
 		.filter(|entry| {
 			entry
 				.file_name()
 				.to_str()
-				.and_then(|name| {
-					name.strip_prefix(&rotated_prefix).map(|suffix| {
-						// The timestamp format "YYYY-MM-DDTHH-MM-SSZ" is 20 chars, contains 'T', and ends with 'Z'
-						suffix.len() == 20 && suffix.contains('T') && suffix.ends_with('Z')
-					})
-				})
-				.unwrap_or(false)
+				.and_then(|name| name.strip_prefix(&rotated_prefix))
+				.is_some_and(is_rotated_log_timestamp)
 		})
 		.collect();
 
-	// Sort by modification time (oldest first)
-	entries.sort_by_cached_key(|e| {
-		e.metadata().and_then(|m| m.modified()).unwrap_or(SystemTime::now())
-	});
+	// The timestamp format is fixed-width and ordered from year to second, so sorting by name
+	// sorts oldest first.
+	entries.sort_by_key(|entry| entry.file_name());
 
 	if entries.len() > max_files {
 		for entry in entries.iter().take(entries.len() - max_files) {
@@ -310,6 +310,13 @@ fn cleanup_old_logs(log_file_path: &Path, max_files: usize) -> io::Result<()> {
 	}
 
 	Ok(())
+}
+
+fn is_rotated_log_timestamp(suffix: &str) -> bool {
+	// Re-format the parsed value so lenient parsing (e.g. a missing leading zero) is rejected.
+	suffix.len() == 20
+		&& chrono::NaiveDateTime::parse_from_str(suffix, ROTATED_LOG_TIMESTAMP_FORMAT)
+			.is_ok_and(|parsed| parsed.format(ROTATED_LOG_TIMESTAMP_FORMAT).to_string() == suffix)
 }
 
 /// Wrapper to allow Arc<ServerLogger> to implement Log trait
@@ -375,6 +382,20 @@ mod tests {
 	}
 
 	#[test]
+	fn rotated_log_timestamp_matches_rotate_format_only() {
+		let rotated = chrono::Utc::now().format(ROTATED_LOG_TIMESTAMP_FORMAT).to_string();
+		assert!(is_rotated_log_timestamp(&rotated));
+		assert!(is_rotated_log_timestamp("2024-01-02T03-04-05Z"));
+		assert!(!is_rotated_log_timestamp("+10000-01-02T03-04-05Z"));
+		assert!(!is_rotated_log_timestamp("-0001-01-02T03-04-05Z"));
+		assert!(!is_rotated_log_timestamp("2024-01-02T03:04:05Z"));
+		assert!(!is_rotated_log_timestamp("2024-1-02T03-04-05Z"));
+		assert!(!is_rotated_log_timestamp("2024-13-02T03-04-05Z"));
+		assert!(!is_rotated_log_timestamp("2024-01-02T03-04-05Z.gz"));
+		assert!(!is_rotated_log_timestamp("2024-01-02T03-04-05"));
+	}
+
+	#[test]
 	fn cleanup_old_logs_prunes_bare_file_name() {
 		// A bare file name resolves against the working directory, which is shared by every
 		// test in this process. Run the cleanup in a child process started in a temp directory.
@@ -385,16 +406,19 @@ mod tests {
 		}
 
 		let dir = test_dir("log-cleanup");
-		for name in ["app.log", "app.log.2024-01-01T00-00-00Z", "app.log.2024-01-02T00-00-00Z"] {
+		for name in [
+			"app.log",
+			"app.log.2024-01-01T00-00-00Z",
+			"app.log.2024-01-02T00-00-00Z",
+			// Files `rotate` never creates must survive cleanup.
+			"app.log.2020-01-01T00:00:00Z",
+			"app.log.2024-1-03T00-00-00Z",
+			"other.log.2020-01-01T00-00-00Z",
+		] {
 			fs::write(dir.join(name), b"log").unwrap();
 		}
-		// Give the newest archive a later modification time than the oldest.
-		File::options()
-			.write(true)
-			.open(dir.join("app.log.2024-01-01T00-00-00Z"))
-			.unwrap()
-			.set_modified(SystemTime::UNIX_EPOCH)
-			.unwrap();
+		// A directory with an archive name must not take up a retention slot.
+		fs::create_dir(dir.join("app.log.2025-01-01T00-00-00Z")).unwrap();
 
 		let status = Command::new(std::env::current_exe().unwrap())
 			.args(["--exact", "util::logger::tests::cleanup_old_logs_prunes_bare_file_name"])
@@ -404,7 +428,17 @@ mod tests {
 			.unwrap();
 		assert!(status.success());
 
-		assert_eq!(dir_entries(&dir), ["app.log", "app.log.2024-01-02T00-00-00Z"]);
+		assert_eq!(
+			dir_entries(&dir),
+			[
+				"app.log",
+				"app.log.2020-01-01T00:00:00Z",
+				"app.log.2024-01-02T00-00-00Z",
+				"app.log.2024-1-03T00-00-00Z",
+				"app.log.2025-01-01T00-00-00Z",
+				"other.log.2020-01-01T00-00-00Z",
+			]
+		);
 		fs::remove_dir_all(dir).unwrap();
 	}
 }
