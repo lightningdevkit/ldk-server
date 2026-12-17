@@ -69,6 +69,7 @@ pub struct Config {
 	pub lsps_client_config: Option<Vec<LSPSClientConfig>>,
 	#[cfg_attr(not(feature = "experimental-lsps2-support"), allow(dead_code))]
 	pub lsps2_service_config: Option<LSPS2ServiceConfig>,
+	pub lsps2_max_total_lsp_fee_limit_msat: Option<u64>,
 	pub log_level: LevelFilter,
 	pub log_file_path: Option<String>,
 	pub log_max_size_bytes: usize,
@@ -129,10 +130,6 @@ pub enum ChainSource {
 		rest_port: Option<u16>,
 		wallet_rescan_from_height: Option<u32>,
 	},
-	Electrum {
-		server_url: String,
-		force_wallet_full_scan: bool,
-	},
 	Esplora {
 		server_url: String,
 		force_wallet_full_scan: bool,
@@ -155,7 +152,7 @@ struct ConfigBuilder {
 	grpc_service_address: Option<String>,
 	storage_dir_path: Option<String>,
 	ldk_node_postgres: Option<PostgresStorageConfig>,
-	electrum_url: Option<String>,
+	electrum_configured: bool,
 	esplora_url: Option<String>,
 	bitcoind_rpc_address: Option<String>,
 	bitcoind_rpc_user: Option<String>,
@@ -165,6 +162,7 @@ struct ConfigBuilder {
 	force_wallet_full_scan: bool,
 	rgs_server_url: Option<String>,
 	lsps: Option<LiquidityConfig>,
+	lsps2_max_total_lsp_fee_limit_msat: Option<u64>,
 	log_level: Option<String>,
 	log_file_path: Option<String>,
 	log_max_size_mb: Option<u64>,
@@ -228,8 +226,8 @@ impl ConfigBuilder {
 				bitcoind.rest_address.or(self.bitcoind_rest_address.clone());
 		}
 
-		if let Some(electrum) = toml.electrum {
-			self.electrum_url = Some(electrum.server_url);
+		if toml.electrum.is_some() {
+			self.electrum_configured = true;
 		}
 
 		if let Some(esplora) = toml.esplora {
@@ -247,6 +245,9 @@ impl ConfigBuilder {
 		}
 
 		if let Some(liquidity) = toml.liquidity {
+			self.lsps2_max_total_lsp_fee_limit_msat = liquidity
+				.lsps2_max_total_lsp_fee_limit_msat
+				.or(self.lsps2_max_total_lsp_fee_limit_msat);
 			self.lsps = Some(liquidity);
 		}
 
@@ -362,6 +363,10 @@ impl ConfigBuilder {
 
 		if let Some(anchor_per_channel_reserve_sats) = args.node_anchor_per_channel_reserve_sats {
 			self.anchor_per_channel_reserve_sats = Some(anchor_per_channel_reserve_sats);
+		}
+
+		if let Some(limit) = args.liquidity_lsps2_max_total_lsp_fee_limit_msat {
+			self.lsps2_max_total_lsp_fee_limit_msat = Some(limit);
 		}
 
 		if let Some(mode) = &args.node_forwarded_payment_tracking_mode {
@@ -500,10 +505,15 @@ impl ConfigBuilder {
 			|| self.bitcoind_rpc_user.is_some()
 			|| self.bitcoind_rpc_password.is_some()
 			|| self.bitcoind_rest_address.is_some();
-		let electrum_configured = self.electrum_url.is_some();
+		if self.electrum_configured {
+			return Err(io::Error::new(
+				io::ErrorKind::InvalidInput,
+				"The Electrum chain source is no longer supported by LDK Node. Configure `[bitcoind]` or `[esplora]` instead.",
+			));
+		}
 		let esplora_configured = self.esplora_url.is_some();
 
-		let configured_sources_count = [rpc_configured, electrum_configured, esplora_configured]
+		let configured_sources_count = [rpc_configured, esplora_configured]
 			.iter()
 			.filter(|&&is_configured| is_configured)
 			.count();
@@ -519,7 +529,7 @@ impl ConfigBuilder {
 			if self.force_wallet_full_scan {
 				return Err(io::Error::new(
 					io::ErrorKind::InvalidInput,
-					"`--force-wallet-full-scan` requires the Electrum or Esplora chain source.",
+					"`--force-wallet-full-scan` requires the Esplora chain source.",
 				));
 			}
 
@@ -550,17 +560,6 @@ impl ConfigBuilder {
 				rest_port,
 				wallet_rescan_from_height: self.rescan_from_height,
 			}
-		} else if let Some(url) = self.electrum_url {
-			if self.rescan_from_height.is_some() {
-				return Err(io::Error::new(
-					io::ErrorKind::InvalidInput,
-					"`--rescan-from-height` requires the bitcoind RPC chain source.",
-				));
-			}
-			ChainSource::Electrum {
-				server_url: url,
-				force_wallet_full_scan: self.force_wallet_full_scan,
-			}
 		} else if let Some(url) = self.esplora_url {
 			if self.rescan_from_height.is_some() {
 				return Err(io::Error::new(
@@ -575,7 +574,7 @@ impl ConfigBuilder {
 		} else {
 			return Err(io::Error::new(
 				io::ErrorKind::InvalidInput,
-				"No valid Chain Source configured. Provide Bitcoind, Electrum, or Esplora details.",
+				"No valid Chain Source configured. Provide Bitcoind or Esplora details.",
 			));
 		};
 
@@ -745,6 +744,7 @@ impl ConfigBuilder {
 			rgs_server_url: self.rgs_server_url,
 			lsps_client_config,
 			lsps2_service_config,
+			lsps2_max_total_lsp_fee_limit_msat: self.lsps2_max_total_lsp_fee_limit_msat,
 			log_level,
 			log_file_path: self.log_file_path,
 			log_max_size_bytes: log_max_size_bytes as usize,
@@ -776,7 +776,9 @@ pub struct TomlConfig {
 	node: Option<NodeConfig>,
 	storage: Option<StorageConfig>,
 	bitcoind: Option<BitcoindConfig>,
-	electrum: Option<ElectrumConfig>,
+	/// No longer supported by LDK Node. Still parsed, so that an old config is refused with a
+	/// clear error rather than as an unknown field.
+	electrum: Option<toml::Value>,
 	esplora: Option<EsploraConfig>,
 	liquidity: Option<LiquidityConfig>,
 	log: Option<LogConfig>,
@@ -835,12 +837,6 @@ struct BitcoindConfig {
 	/// RPC (RPC is still used for calls REST doesn't support, e.g. transaction broadcast).
 	/// This is normally the same host:port as `rpc_address`.
 	rest_address: Option<String>,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct ElectrumConfig {
-	server_url: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -1080,6 +1076,9 @@ fn build_probing_config(config: Option<ProbingTomlConfig>) -> io::Result<Option<
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct LiquidityConfig {
+	/// The most an LSPS2 LSP may charge, in total, to open a just-in-time channel. Applies to
+	/// every configured LSP and to BOLT11 and BOLT12 receives.
+	lsps2_max_total_lsp_fee_limit_msat: Option<u64>,
 	lsps_client: Option<Vec<LSPSClientTomlConfig>>,
 	lsps2_service: Option<LSPS2ServiceTomlConfig>,
 }
@@ -1293,7 +1292,7 @@ pub struct ArgsConfig {
 	#[arg(
 		long,
 		env = "LDK_SERVER_FORCE_WALLET_FULL_SCAN",
-		help = "Force wallet full scans until one succeeds. Only supported with Electrum and Esplora chain sources."
+		help = "Force wallet full scans until one succeeds. Only supported with the Esplora chain source."
 	)]
 	force_wallet_full_scan: bool,
 
@@ -1359,6 +1358,13 @@ pub struct ArgsConfig {
 		help = "On-chain reserve in satoshis that LDK keeps available to fee-bump anchor channels. Defaults to 25000. Set to 0 to accept inbound anchor channels without any on-chain balance, at the risk of being unable to urgently close a channel while the wallet is unfunded."
 	)]
 	node_anchor_per_channel_reserve_sats: Option<u64>,
+
+	#[arg(
+		long,
+		env = "LDK_SERVER_LIQUIDITY_LSPS2_MAX_TOTAL_LSP_FEE_LIMIT_MSAT",
+		help = "The most an LSPS2 LSP may charge, in total, to open a just-in-time channel, in millisatoshis. Applies to all LSPs and to BOLT11 and BOLT12 receives. Unset: no limit beyond the fee negotiated with the LSP, which never exceeds the payment amount."
+	)]
+	liquidity_lsps2_max_total_lsp_fee_limit_msat: Option<u64>,
 
 	#[arg(
 		long,
@@ -1450,7 +1456,7 @@ pub struct ArgsConfig {
 	#[arg(
 		long,
 		env = "LDK_SERVER_TOR_PROXY_ADDRESS",
-		help = "Tor daemon SOCKS proxy address. Only connections to OnionV3 peers will be made via this proxy; other connections (IPv4 peers, Electrum server) will not be routed over Tor."
+		help = "Tor daemon SOCKS proxy address. Only connections to OnionV3 peers will be made via this proxy; other connections (IPv4 peers, Esplora endpoints) will not be routed over Tor."
 	)]
 	tor_proxy_address: Option<String>,
 }
@@ -1573,6 +1579,9 @@ mod tests {
 				rpc_user = "bitcoind-testuser"
 				rpc_password = "bitcoind-testpassword"
 
+				[liquidity]
+				lsps2_max_total_lsp_fee_limit_msat = 5000000
+
 				[[liquidity.lsps_client]]
 				node_pubkey = "0217890e3aad8d35bc054f43acc00084b25229ecff0ab68debd82883ad65ee8266"
 				address = "127.0.0.1:39735"
@@ -1618,6 +1627,7 @@ mod tests {
 			node_async_payments_role: Some(String::from("server")),
 			node_enable_zero_fee_commitments: Some(false),
 			node_anchor_per_channel_reserve_sats: Some(10000),
+			liquidity_lsps2_max_total_lsp_fee_limit_msat: Some(2_000_000),
 			node_forwarded_payment_tracking_mode: None,
 			probing_strategy: None,
 			probing_top_node_count: None,
@@ -1663,6 +1673,7 @@ mod tests {
 			node_async_payments_role: None,
 			node_enable_zero_fee_commitments: None,
 			node_anchor_per_channel_reserve_sats: None,
+			liquidity_lsps2_max_total_lsp_fee_limit_msat: None,
 			node_forwarded_payment_tracking_mode: None,
 			probing_strategy: None,
 			probing_top_node_count: None,
@@ -1775,6 +1786,7 @@ mod tests {
 				client_trusts_lsp: true,
 				disable_client_reserve: false,
 			}),
+			lsps2_max_total_lsp_fee_limit_msat: Some(5_000_000),
 			log_level: LevelFilter::Trace,
 			log_file_path: Some("/var/log/ldk-server.log".to_string()),
 			log_max_size_bytes: 50 * 1024 * 1024,
@@ -1807,6 +1819,10 @@ mod tests {
 		assert_eq!(config.chain_source, expected.chain_source);
 		assert_eq!(config.rgs_server_url, expected.rgs_server_url);
 		assert_eq!(config.lsps_client_config, expected.lsps_client_config);
+		assert_eq!(
+			config.lsps2_max_total_lsp_fee_limit_msat,
+			expected.lsps2_max_total_lsp_fee_limit_msat
+		);
 		#[cfg(feature = "experimental-lsps2-support")]
 		assert_eq!(config.lsps2_service_config.is_some(), expected.lsps2_service_config.is_some());
 		assert_eq!(config.log_level, expected.log_level);
@@ -1824,7 +1840,7 @@ mod tests {
 		);
 		assert_eq!(config.metrics_enabled, expected.metrics_enabled);
 		assert_eq!(config.tor_config, expected.tor_config);
-		// Test case where only electrum is set
+		// Test case where only electrum is set: no longer supported, refused clearly
 
 		let toml_config = r#"
 			[node]
@@ -1869,15 +1885,9 @@ mod tests {
 			"#;
 
 		fs::write(storage_path.join(config_file_name), toml_config).unwrap();
-		let config = load_config(&args_config).unwrap();
-
-		let ChainSource::Electrum { server_url, force_wallet_full_scan } = config.chain_source
-		else {
-			panic!("unexpected chain source");
-		};
-
-		assert_eq!(server_url, "ssl://electrum.blockstream.info:50002");
-		assert!(!force_wallet_full_scan);
+		let err = load_config(&args_config).unwrap_err();
+		assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+		assert!(err.to_string().contains("Electrum chain source is no longer supported"));
 
 		// Test case where only bitcoind is set
 
@@ -2761,6 +2771,7 @@ mod tests {
 			rgs_server_url: None,
 			lsps_client_config: None,
 			lsps2_service_config: None,
+			lsps2_max_total_lsp_fee_limit_msat: Some(2_000_000),
 			log_level: LevelFilter::Info,
 			log_file_path: Some("/tmp_cli/ldk-server.log".to_string()),
 			pathfinding_scores_source_url: Some("https://example.com/".to_string()),
@@ -2784,6 +2795,10 @@ mod tests {
 		assert_eq!(config.listening_addrs, expected.listening_addrs);
 		assert_eq!(config.announcement_addrs, expected.announcement_addrs);
 		assert_eq!(config.network, expected.network);
+		assert_eq!(
+			config.lsps2_max_total_lsp_fee_limit_msat,
+			expected.lsps2_max_total_lsp_fee_limit_msat
+		);
 		assert_eq!(config.grpc_service_addr, expected.grpc_service_addr);
 		assert_eq!(config.storage_dir_path, expected.storage_dir_path);
 		assert_eq!(config.ldk_node_storage, expected.ldk_node_storage);
@@ -2900,6 +2915,7 @@ mod tests {
 				client_trusts_lsp: true,
 				disable_client_reserve: false,
 			}),
+			lsps2_max_total_lsp_fee_limit_msat: Some(2_000_000),
 			log_level: LevelFilter::Info,
 			log_file_path: Some("/tmp_cli/ldk-server.log".to_string()),
 			pathfinding_scores_source_url: Some("https://example.com/".to_string()),
@@ -2931,6 +2947,10 @@ mod tests {
 		assert_eq!(config.chain_source, expected.chain_source);
 		assert_eq!(config.rgs_server_url, expected.rgs_server_url);
 		assert_eq!(config.lsps_client_config, expected.lsps_client_config);
+		assert_eq!(
+			config.lsps2_max_total_lsp_fee_limit_msat,
+			expected.lsps2_max_total_lsp_fee_limit_msat
+		);
 		#[cfg(feature = "experimental-lsps2-support")]
 		assert_eq!(config.lsps2_service_config.is_some(), expected.lsps2_service_config.is_some());
 		assert_eq!(config.pathfinding_scores_source_url, expected.pathfinding_scores_source_url);
@@ -3635,28 +3655,16 @@ mod tests {
 
 	#[test]
 	fn test_rescan_from_height_rejects_non_bitcoind_chain_sources() {
-		for (config_file_name, chain_config) in [
-			(
-				"test_rescan_from_height_rejects_electrum.toml",
-				r#"
-				[node]
-				network = "regtest"
-
-				[electrum]
-				server_url = "ssl://electrum.blockstream.info:50002"
-				"#,
-			),
-			(
-				"test_rescan_from_height_rejects_esplora.toml",
-				r#"
+		for (config_file_name, chain_config) in [(
+			"test_rescan_from_height_rejects_esplora.toml",
+			r#"
 				[node]
 				network = "regtest"
 
 				[esplora]
 				server_url = "https://mempool.space/api"
 				"#,
-			),
-		] {
+		)] {
 			let storage_path = std::env::temp_dir();
 			fs::write(storage_path.join(config_file_name), chain_config).unwrap();
 			let mut args_config = empty_args_config();
@@ -3679,29 +3687,17 @@ mod tests {
 	}
 
 	#[test]
-	fn test_force_wallet_full_scan_configures_electrum_and_esplora() {
-		for (config_file_name, chain_config) in [
-			(
-				"test_force_wallet_full_scan_electrum.toml",
-				r#"
-				[node]
-				network = "regtest"
-
-				[electrum]
-				server_url = "ssl://electrum.blockstream.info:50002"
-				"#,
-			),
-			(
-				"test_force_wallet_full_scan_esplora.toml",
-				r#"
+	fn test_force_wallet_full_scan_configures_esplora() {
+		for (config_file_name, chain_config) in [(
+			"test_force_wallet_full_scan_esplora.toml",
+			r#"
 				[node]
 				network = "regtest"
 
 				[esplora]
 				server_url = "https://mempool.space/api"
 				"#,
-			),
-		] {
+		)] {
 			let storage_path = std::env::temp_dir();
 			let chain_config = format!("{}{}", chain_config, lsps2_service_config_for_feature());
 			fs::write(storage_path.join(config_file_name), chain_config).unwrap();
@@ -3712,8 +3708,7 @@ mod tests {
 
 			let config = load_config(&args_config).unwrap();
 			let force_wallet_full_scan = match config.chain_source {
-				ChainSource::Electrum { force_wallet_full_scan, .. }
-				| ChainSource::Esplora { force_wallet_full_scan, .. } => force_wallet_full_scan,
+				ChainSource::Esplora { force_wallet_full_scan, .. } => force_wallet_full_scan,
 				ChainSource::Rpc { .. } => {
 					panic!("unexpected chain source")
 				},

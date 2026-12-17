@@ -196,8 +196,8 @@ message PaymentClaimable {
   repeated types.CustomTlvRecord custom_records = 3;
   // The block height by which this payment must be claimed before it is failed back.
   optional uint32 claim_deadline = 4;
-  // The amount in millisatoshis that is claimable. Validate this against the amount you expect
-  // before calling Bolt11ClaimForId, and pass this value as its claimable_amount_msat.
+  // The amount in millisatoshis that is claimable, net of any fee withheld by an LSP. Validate
+  // this against the amount you expect before calling Bolt11ClaimForId.
   uint64 claimable_amount_msat = 5;
 }
 

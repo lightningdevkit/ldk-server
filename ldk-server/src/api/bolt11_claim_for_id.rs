@@ -30,8 +30,7 @@ pub(crate) async fn handle_bolt11_claim_for_id_request(
 	})?;
 	let preimage = PaymentPreimage(preimage_bytes);
 
-	let claimable_amount_msat = request.claimable_amount_msat.unwrap_or(u64::MAX);
-	context.node.bolt11_payment().claim_for_id(payment_id, claimable_amount_msat, preimage)?;
+	context.node.bolt11_payment().claim_for_id(payment_id, preimage)?;
 
 	Ok(Bolt11ClaimForIdResponse {})
 }

@@ -7,7 +7,6 @@ This guide walks you through building, configuring, and running your first LDK S
 - **Rust** 1.85.0 or later
 - **A Bitcoin chain backend** (one of):
     - [Bitcoin Core](https://bitcoincore.org/) (bitcoind) with RPC enabled
-    - An [Electrum](https://electrum.org/) server
     - An [Esplora](https://github.com/Blockstream/esplora) API endpoint
 
 ## Build
@@ -41,7 +40,7 @@ cp contrib/ldk-server-config.toml my-config.toml
 ```
 
 The only required decision is which Bitcoin backend to use. Keep **exactly one** of the
-`[bitcoind]`, `[electrum]`, or `[esplora]` sections and remove the others.
+`[bitcoind]` or `[esplora]` sections and remove the others.
 
 **Minimal regtest example** (using Bitcoin Core):
 

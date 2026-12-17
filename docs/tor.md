@@ -2,7 +2,7 @@
 
 > **Warning:** Tor support in LDK Server applies **only when connecting outbound to
 > `.onion` Lightning peers**. Connections to clearnet peers are not routed through
-> Tor exit nodes. All other connections, including Electrum servers, Esplora endpoints, and
+> Tor exit nodes. All other connections, including Esplora endpoints, and
 > Rapid Gossip Sync (RGS) servers, are also **not** routed through Tor and will use your
 > normal network connection.
 > If you require full network privacy, you should use a local bitcoind node as your chain
@@ -28,7 +28,7 @@ proxy_address = "127.0.0.1:9050"
 ```
 
 This requires a running Tor daemon with a SOCKS port. Only connections to `.onion` peers use
-the proxy. Connections to IPv4/IPv6 peers, Electrum servers, and Esplora endpoints are **not**
+the proxy. Connections to IPv4/IPv6 peers and Esplora endpoints are **not**
 routed through Tor.
 
 ## Inbound Connections
