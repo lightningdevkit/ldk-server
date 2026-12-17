@@ -13,6 +13,8 @@ mod service;
 mod util;
 
 use std::collections::HashSet;
+use std::fmt;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -39,7 +41,7 @@ use prost::Message;
 use tokio::net::TcpListener;
 use tokio::select;
 use tokio::signal::unix::{Signal, SignalKind};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, OwnedSemaphorePermit, Semaphore};
 
 use crate::api::node_to_proto_custom_tlv;
 use crate::macaroons::MacaroonStore;
@@ -58,6 +60,10 @@ const KV_STORE_IN_USE_RETRY_TIMEOUT: Duration = Duration::from_secs(60);
 const KV_STORE_IN_USE_RETRY_INTERVAL: Duration = Duration::from_secs(2);
 pub(crate) const FULL_VERSION: &str =
 	concat!(env!("CARGO_PKG_VERSION"), " (", env!("GIT_HASH"), ")");
+const MAX_CONCURRENT_HTTP2_STREAMS: u32 = 32;
+const MAX_PENDING_TLS_HANDSHAKES: usize = 64;
+const MAX_ESTABLISHED_GRPC_CONNECTIONS: usize = 256;
+const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub fn get_default_data_dir() -> Option<PathBuf> {
 	#[cfg(target_os = "macos")]
@@ -406,6 +412,10 @@ fn main() {
 			None
 		};
 
+		let grpc_connection_limits = GrpcConnectionLimits::new(
+			MAX_PENDING_TLS_HANDSHAKES,
+			MAX_ESTABLISHED_GRPC_CONNECTIONS,
+		);
 		info!("gRPC service listening on {}", config_file.grpc_service_addr);
 
 		systemd::notify_ready();
@@ -721,7 +731,12 @@ fn main() {
 				},
 				res = grpc_listener.accept() => {
 					match res {
-						Ok((stream, _)) => {
+						Ok((stream, peer_addr)) => {
+							let Some(handshake_permit) =
+								grpc_connection_limits.try_acquire_handshake()
+							else {
+								continue;
+							};
 							let node_service = NodeService::new(
 								Arc::clone(&node),
 								Arc::clone(&macaroon_store),
@@ -729,19 +744,22 @@ fn main() {
 								metrics_auth_header.clone(),
 								event_sender.clone(),
 								shutdown_rx.clone(),
+								peer_addr.ip(),
 							);
 							let acceptor = tls_acceptor.clone();
-							runtime.spawn(async move {
-								match acceptor.accept(stream).await {
-									Ok(tls_stream) => {
-										let io_stream = TokioIo::new(tls_stream);
-										if let Err(err) = http2::Builder::new(TokioExecutor::new()).serve_connection(io_stream, node_service).await {
-											error!("Failed to serve TLS connection: {err}");
-										}
-									},
-									Err(e) => error!("TLS handshake failed: {e}"),
-								}
-							});
+							let limits = grpc_connection_limits.clone();
+							runtime.spawn(serve_grpc_connection(
+								limits,
+								handshake_permit,
+								TLS_HANDSHAKE_TIMEOUT,
+								async move { acceptor.accept(stream).await },
+								move |tls_stream| async move {
+									let io_stream = TokioIo::new(tls_stream);
+									let mut builder = http2::Builder::new(TokioExecutor::new());
+									builder.max_concurrent_streams(MAX_CONCURRENT_HTTP2_STREAMS);
+									builder.serve_connection(io_stream, node_service).await
+								},
+							));
 						},
 						Err(e) => error!("Failed to accept connection: {}", e),
 					}
@@ -770,6 +788,77 @@ fn main() {
 	node.stop().expect("Shutdown should always succeed.");
 	info!("Shutdown complete..");
 	log::logger().flush();
+}
+
+#[derive(Clone)]
+struct GrpcConnectionLimits {
+	pending_tls_handshakes: Arc<Semaphore>,
+	established_connections: Arc<Semaphore>,
+}
+
+impl GrpcConnectionLimits {
+	fn new(max_pending_tls_handshakes: usize, max_established_connections: usize) -> Self {
+		Self {
+			pending_tls_handshakes: Arc::new(Semaphore::new(max_pending_tls_handshakes)),
+			established_connections: Arc::new(Semaphore::new(max_established_connections)),
+		}
+	}
+
+	fn try_acquire_handshake(&self) -> Option<OwnedSemaphorePermit> {
+		// Reject before running a TLS handshake when established connections are already at
+		// capacity so unauthenticated clients cannot burn handshake CPU on connections that
+		// will immediately be dropped.
+		if self.established_connections.available_permits() == 0 {
+			debug!("gRPC connection limit reached, rejecting connection");
+			return None;
+		}
+		match Arc::clone(&self.pending_tls_handshakes).try_acquire_owned() {
+			Ok(permit) => Some(permit),
+			Err(_) => {
+				debug!("TLS handshake limit reached, rejecting connection");
+				None
+			},
+		}
+	}
+
+	fn try_acquire_established(&self) -> Option<OwnedSemaphorePermit> {
+		match Arc::clone(&self.established_connections).try_acquire_owned() {
+			Ok(permit) => Some(permit),
+			Err(_) => {
+				debug!("gRPC connection limit reached, rejecting connection");
+				None
+			},
+		}
+	}
+}
+
+async fn serve_grpc_connection<T, HandshakeFut, HandshakeErr, Serve, ServeFut, ServeErr>(
+	limits: GrpcConnectionLimits, handshake_permit: OwnedSemaphorePermit,
+	handshake_timeout: Duration, handshake: HandshakeFut, serve: Serve,
+) where
+	HandshakeFut: Future<Output = Result<T, HandshakeErr>>,
+	HandshakeErr: fmt::Display,
+	Serve: FnOnce(T) -> ServeFut,
+	ServeFut: Future<Output = Result<(), ServeErr>>,
+	ServeErr: fmt::Display,
+{
+	match tokio::time::timeout(handshake_timeout, handshake).await {
+		Ok(Ok(tls_stream)) => {
+			// Release the handshake permit once TLS finishes, then hold a separate
+			// established-connection permit until the connection closes so pending
+			// handshakes and idle connections cannot starve each other or exhaust FDs.
+			drop(handshake_permit);
+			let Some(connection_permit) = limits.try_acquire_established() else {
+				return;
+			};
+			if let Err(err) = serve(tls_stream).await {
+				error!("Failed to serve TLS connection: {err}");
+			}
+			drop(connection_permit);
+		},
+		Ok(Err(e)) => error!("TLS handshake failed: {e}"),
+		Err(_) => debug!("TLS handshake timed out"),
+	}
 }
 
 fn register_signal(runtime: &tokio::runtime::Runtime, kind: SignalKind) -> Signal {
@@ -1071,8 +1160,10 @@ fn build_payment_claimable_proto(
 #[cfg(test)]
 mod tests {
 	use std::fs;
+	use std::sync::atomic::{AtomicBool, Ordering};
 
 	use ldk_server_grpc::events::channel_state_change_reason::Details;
+	use tokio::sync::oneshot;
 
 	use super::*;
 
@@ -1274,5 +1365,245 @@ mod tests {
 		assert_eq!(proto.custom_records[0].value.to_vec(), vec![1, 2, 3]);
 		assert_eq!(proto.custom_records[1].type_num, 65538);
 		assert!(proto.custom_records[1].value.to_vec().is_empty());
+	}
+
+	#[tokio::test]
+	async fn established_grpc_connection_cap_blocks_excess_and_releases_on_close() {
+		let limits = GrpcConnectionLimits::new(2, 2);
+
+		let (entered1_tx, entered1_rx) = oneshot::channel();
+		let (close1_tx, close1_rx) = oneshot::channel();
+		let permit1 = limits.try_acquire_handshake().unwrap();
+		let task1 = tokio::spawn(serve_grpc_connection(
+			limits.clone(),
+			permit1,
+			TLS_HANDSHAKE_TIMEOUT,
+			async { Ok::<_, &str>(()) },
+			move |()| async move {
+				entered1_tx.send(()).unwrap();
+				let _ = close1_rx.await;
+				Ok::<_, &str>(())
+			},
+		));
+
+		let (entered2_tx, entered2_rx) = oneshot::channel();
+		let (close2_tx, close2_rx) = oneshot::channel();
+		let permit2 = limits.try_acquire_handshake().unwrap();
+		let task2 = tokio::spawn(serve_grpc_connection(
+			limits.clone(),
+			permit2,
+			TLS_HANDSHAKE_TIMEOUT,
+			async { Ok::<_, &str>(()) },
+			move |()| async move {
+				entered2_tx.send(()).unwrap();
+				let _ = close2_rx.await;
+				Ok::<_, &str>(())
+			},
+		));
+
+		entered1_rx.await.unwrap();
+		entered2_rx.await.unwrap();
+
+		assert_eq!(limits.pending_tls_handshakes.available_permits(), 2);
+		assert_eq!(limits.established_connections.available_permits(), 0);
+		assert!(limits.try_acquire_handshake().is_none());
+		assert!(limits.try_acquire_established().is_none());
+
+		close1_tx.send(()).unwrap();
+		task1.await.unwrap();
+		assert_eq!(limits.established_connections.available_permits(), 1);
+
+		let (entered3_tx, entered3_rx) = oneshot::channel();
+		let (close3_tx, close3_rx) = oneshot::channel();
+		let permit3 = limits.try_acquire_handshake().unwrap();
+		let task3 = tokio::spawn(serve_grpc_connection(
+			limits.clone(),
+			permit3,
+			TLS_HANDSHAKE_TIMEOUT,
+			async { Ok::<_, &str>(()) },
+			move |()| async move {
+				entered3_tx.send(()).unwrap();
+				let _ = close3_rx.await;
+				Ok::<_, &str>(())
+			},
+		));
+
+		entered3_rx.await.unwrap();
+		assert_eq!(limits.pending_tls_handshakes.available_permits(), 2);
+		assert_eq!(limits.established_connections.available_permits(), 0);
+
+		close2_tx.send(()).unwrap();
+		close3_tx.send(()).unwrap();
+		task2.await.unwrap();
+		task3.await.unwrap();
+
+		assert_eq!(limits.pending_tls_handshakes.available_permits(), 2);
+		assert_eq!(limits.established_connections.available_permits(), 2);
+	}
+
+	#[tokio::test]
+	async fn pending_handshakes_and_established_connections_use_separate_caps() {
+		let limits = GrpcConnectionLimits::new(1, 2);
+
+		let (entered1_tx, entered1_rx) = oneshot::channel();
+		let (close1_tx, close1_rx) = oneshot::channel();
+		let permit1 = limits.try_acquire_handshake().unwrap();
+		let task1 = tokio::spawn(serve_grpc_connection(
+			limits.clone(),
+			permit1,
+			TLS_HANDSHAKE_TIMEOUT,
+			async { Ok::<_, &str>(()) },
+			move |()| async move {
+				entered1_tx.send(()).unwrap();
+				let _ = close1_rx.await;
+				Ok::<_, &str>(())
+			},
+		));
+		entered1_rx.await.unwrap();
+
+		assert_eq!(limits.pending_tls_handshakes.available_permits(), 1);
+		assert_eq!(limits.established_connections.available_permits(), 1);
+
+		let (finish_handshake2_tx, finish_handshake2_rx) = oneshot::channel();
+		let (entered2_tx, entered2_rx) = oneshot::channel();
+		let (close2_tx, close2_rx) = oneshot::channel();
+		let permit2 = limits.try_acquire_handshake().unwrap();
+		let task2 = tokio::spawn(serve_grpc_connection(
+			limits.clone(),
+			permit2,
+			TLS_HANDSHAKE_TIMEOUT,
+			async move {
+				finish_handshake2_rx.await.unwrap();
+				Ok::<_, &str>(())
+			},
+			move |()| async move {
+				entered2_tx.send(()).unwrap();
+				let _ = close2_rx.await;
+				Ok::<_, &str>(())
+			},
+		));
+
+		assert_eq!(limits.pending_tls_handshakes.available_permits(), 0);
+		assert_eq!(limits.established_connections.available_permits(), 1);
+		assert!(limits.try_acquire_handshake().is_none());
+
+		finish_handshake2_tx.send(()).unwrap();
+		entered2_rx.await.unwrap();
+
+		assert_eq!(limits.pending_tls_handshakes.available_permits(), 1);
+		assert_eq!(limits.established_connections.available_permits(), 0);
+
+		close1_tx.send(()).unwrap();
+		close2_tx.send(()).unwrap();
+		task1.await.unwrap();
+		task2.await.unwrap();
+
+		assert_eq!(limits.pending_tls_handshakes.available_permits(), 1);
+		assert_eq!(limits.established_connections.available_permits(), 2);
+	}
+
+	#[tokio::test]
+	async fn concurrent_handshakes_respect_established_connection_cap() {
+		let limits = GrpcConnectionLimits::new(2, 1);
+
+		let permit1 = limits.try_acquire_handshake().unwrap();
+		let permit2 = limits.try_acquire_handshake().unwrap();
+		assert_eq!(limits.pending_tls_handshakes.available_permits(), 0);
+
+		let (finish_handshake1_tx, finish_handshake1_rx) = oneshot::channel();
+		let (entered1_tx, entered1_rx) = oneshot::channel();
+		let (close1_tx, close1_rx) = oneshot::channel();
+		let task1 = tokio::spawn(serve_grpc_connection(
+			limits.clone(),
+			permit1,
+			TLS_HANDSHAKE_TIMEOUT,
+			async move {
+				finish_handshake1_rx.await.unwrap();
+				Ok::<_, &str>(())
+			},
+			move |()| async move {
+				entered1_tx.send(()).unwrap();
+				let _ = close1_rx.await;
+				Ok::<_, &str>(())
+			},
+		));
+
+		let (finish_handshake2_tx, finish_handshake2_rx) = oneshot::channel();
+		let served2 = Arc::new(AtomicBool::new(false));
+		let served2_flag = Arc::clone(&served2);
+		let task2 = tokio::spawn(serve_grpc_connection(
+			limits.clone(),
+			permit2,
+			TLS_HANDSHAKE_TIMEOUT,
+			async move {
+				finish_handshake2_rx.await.unwrap();
+				Ok::<_, &str>(())
+			},
+			move |()| async move {
+				served2_flag.store(true, Ordering::SeqCst);
+				Ok::<_, &str>(())
+			},
+		));
+
+		finish_handshake1_tx.send(()).unwrap();
+		entered1_rx.await.unwrap();
+		assert_eq!(limits.established_connections.available_permits(), 0);
+
+		finish_handshake2_tx.send(()).unwrap();
+		task2.await.unwrap();
+		assert!(!served2.load(Ordering::SeqCst));
+		assert_eq!(limits.pending_tls_handshakes.available_permits(), 2);
+		assert_eq!(limits.established_connections.available_permits(), 0);
+
+		close1_tx.send(()).unwrap();
+		task1.await.unwrap();
+		assert_eq!(limits.pending_tls_handshakes.available_permits(), 2);
+		assert_eq!(limits.established_connections.available_permits(), 1);
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn failed_and_timed_out_handshakes_release_handshake_permit() {
+		let limits = GrpcConnectionLimits::new(1, 1);
+
+		let served = Arc::new(AtomicBool::new(false));
+		let served_flag = Arc::clone(&served);
+		let permit = limits.try_acquire_handshake().unwrap();
+		serve_grpc_connection(
+			limits.clone(),
+			permit,
+			TLS_HANDSHAKE_TIMEOUT,
+			async { Err::<(), _>("tls error") },
+			move |()| async move {
+				served_flag.store(true, Ordering::SeqCst);
+				Ok::<_, &str>(())
+			},
+		)
+		.await;
+		assert!(!served.load(Ordering::SeqCst));
+		assert_eq!(limits.pending_tls_handshakes.available_permits(), 1);
+		assert_eq!(limits.established_connections.available_permits(), 1);
+
+		let served_flag = Arc::clone(&served);
+		let permit = limits.try_acquire_handshake().unwrap();
+		let task = tokio::spawn(serve_grpc_connection(
+			limits.clone(),
+			permit,
+			TLS_HANDSHAKE_TIMEOUT,
+			std::future::pending::<Result<(), &str>>(),
+			move |()| async move {
+				served_flag.store(true, Ordering::SeqCst);
+				Ok::<_, &str>(())
+			},
+		));
+		tokio::task::yield_now().await;
+		assert_eq!(limits.pending_tls_handshakes.available_permits(), 0);
+		assert_eq!(limits.established_connections.available_permits(), 1);
+
+		tokio::time::advance(TLS_HANDSHAKE_TIMEOUT + Duration::from_secs(1)).await;
+		task.await.unwrap();
+
+		assert!(!served.load(Ordering::SeqCst));
+		assert_eq!(limits.pending_tls_handshakes.available_permits(), 1);
+		assert_eq!(limits.established_connections.available_permits(), 1);
 	}
 }
