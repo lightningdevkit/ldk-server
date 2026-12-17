@@ -163,6 +163,7 @@ fn main() {
 	ldk_node_config.network = config_file.network;
 	ldk_node_config.forwarded_payment_tracking_mode = config_file.forwarded_payment_tracking_mode;
 	ldk_node_config.hrn_config = config_file.hrn_config;
+	ldk_node_config.accept_inbound_channels = config_file.accept_inbound_channels;
 	ldk_node_config.anchor_channels_config.enable_zero_fee_commitments =
 		config_file.enable_zero_fee_commitments;
 	ldk_node_config.anchor_channels_config.per_channel_reserve_sats =

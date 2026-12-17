@@ -60,6 +60,12 @@ this node to go offline. Set `async_payments_role = "server"` to hold async paym
 and onion messages for peers. The server role requires an announceable node configuration.
 Leave the field unset to disable async payments.
 
+Set `accept_inbound_channels = false` under `[node]` to reject new channel requests
+from all peers, including liquidity providers and peers you connected to yourself.
+The default is `true`. Existing channels and locally initiated opens are unaffected.
+To also prevent incoming peer connections, omit `listening_addresses`,
+`announcement_addresses`, and `alias`. You can still connect to peers.
+
 Set `enable_zero_fee_commitments = true` to prefer zero-fee commitment channels,
 falling back to other channel types supported by the peer. Enabling this setting requires a chain
 source that supports Bitcoin Core's `submitpackage` RPC, and relays TRUC, P2A, and ephemeral
