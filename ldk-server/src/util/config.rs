@@ -78,6 +78,7 @@ pub struct Config {
 	pub pathfinding_scores_source_url: Option<String>,
 	pub probing_config: Option<ProbingConfig>,
 	pub async_payments_role: Option<AsyncPaymentsRole>,
+	pub accept_inbound_channels: bool,
 	pub enable_zero_fee_commitments: bool,
 	pub anchor_per_channel_reserve_sats: u64,
 	pub forwarded_payment_tracking_mode: ForwardedPaymentTrackingMode,
@@ -174,6 +175,7 @@ struct ConfigBuilder {
 	pathfinding_scores_source_url: Option<String>,
 	probing: Option<ProbingTomlConfig>,
 	async_payments_role: Option<String>,
+	accept_inbound_channels: Option<bool>,
 	enable_zero_fee_commitments: Option<bool>,
 	anchor_per_channel_reserve_sats: Option<u64>,
 	forwarded_payment_tracking_mode: Option<String>,
@@ -200,6 +202,8 @@ impl ConfigBuilder {
 				node.pathfinding_scores_source_url.or(self.pathfinding_scores_source_url.clone());
 			self.async_payments_role =
 				node.async_payments_role.or(self.async_payments_role.clone());
+			self.accept_inbound_channels =
+				node.accept_inbound_channels.or(self.accept_inbound_channels);
 			self.enable_zero_fee_commitments =
 				node.enable_zero_fee_commitments.or(self.enable_zero_fee_commitments);
 			self.anchor_per_channel_reserve_sats =
@@ -354,6 +358,10 @@ impl ConfigBuilder {
 
 		if let Some(async_payments_role) = &args.node_async_payments_role {
 			self.async_payments_role = Some(async_payments_role.clone());
+		}
+
+		if let Some(accept) = args.node_accept_inbound_channels {
+			self.accept_inbound_channels = Some(accept);
 		}
 
 		if let Some(enable_zero_fee_commitments) = args.node_enable_zero_fee_commitments {
@@ -754,6 +762,7 @@ impl ConfigBuilder {
 			pathfinding_scores_source_url,
 			probing_config,
 			async_payments_role,
+			accept_inbound_channels: self.accept_inbound_channels.unwrap_or(true),
 			enable_zero_fee_commitments: self.enable_zero_fee_commitments.unwrap_or(false),
 			anchor_per_channel_reserve_sats: self
 				.anchor_per_channel_reserve_sats
@@ -797,6 +806,7 @@ struct NodeConfig {
 	alias: Option<String>,
 	pathfinding_scores_source_url: Option<String>,
 	async_payments_role: Option<String>,
+	accept_inbound_channels: Option<bool>,
 	enable_zero_fee_commitments: Option<bool>,
 	anchor_per_channel_reserve_sats: Option<u64>,
 	forwarded_payment_tracking_mode: Option<String>,
@@ -1348,6 +1358,13 @@ pub struct ArgsConfig {
 
 	#[arg(
 		long,
+		env = "LDK_SERVER_NODE_ACCEPT_INBOUND_CHANNELS",
+		help = "Whether to allow peers to open channels to this node. Defaults to true."
+	)]
+	node_accept_inbound_channels: Option<bool>,
+
+	#[arg(
+		long,
 		env = "LDK_SERVER_NODE_ENABLE_ZERO_FEE_COMMITMENTS",
 		help = "Whether to enable zero-fee commitment channels. Defaults to false."
 	)]
@@ -1549,6 +1566,7 @@ mod tests {
 				alias = "LDK Server"
 				rgs_server_url = "https://rapidsync.lightningdevkit.org/snapshot/v2/"
 				async_payments_role = "client"
+				accept_inbound_channels = false
 				enable_zero_fee_commitments = true
 				anchor_per_channel_reserve_sats = 50000
 
@@ -1616,6 +1634,7 @@ mod tests {
 			node_alias: Some(String::from("LDK Server CLI")),
 			pathfinding_scores_source_url: Some(String::from("https://example.com/")),
 			node_async_payments_role: Some(String::from("server")),
+			node_accept_inbound_channels: Some(true),
 			node_enable_zero_fee_commitments: Some(false),
 			node_anchor_per_channel_reserve_sats: Some(10000),
 			node_forwarded_payment_tracking_mode: None,
@@ -1661,6 +1680,7 @@ mod tests {
 			storage_postgres_certificate_path: None,
 			pathfinding_scores_source_url: None,
 			node_async_payments_role: None,
+			node_accept_inbound_channels: None,
 			node_enable_zero_fee_commitments: None,
 			node_anchor_per_channel_reserve_sats: None,
 			node_forwarded_payment_tracking_mode: None,
@@ -1784,6 +1804,7 @@ mod tests {
 			pathfinding_scores_source_url: None,
 			probing_config: None,
 			async_payments_role: Some(AsyncPaymentsRole::Client),
+			accept_inbound_channels: false,
 			enable_zero_fee_commitments: true,
 			anchor_per_channel_reserve_sats: 50000,
 			forwarded_payment_tracking_mode: ForwardedPaymentTrackingMode::default(),
@@ -1813,6 +1834,7 @@ mod tests {
 		assert_eq!(config.log_file_path, expected.log_file_path);
 		assert_eq!(config.pathfinding_scores_source_url, expected.pathfinding_scores_source_url);
 		assert!(matches!(config.async_payments_role, Some(AsyncPaymentsRole::Client)));
+		assert_eq!(config.accept_inbound_channels, expected.accept_inbound_channels);
 		assert_eq!(config.enable_zero_fee_commitments, expected.enable_zero_fee_commitments);
 		assert_eq!(
 			config.anchor_per_channel_reserve_sats,
@@ -2766,6 +2788,7 @@ mod tests {
 			pathfinding_scores_source_url: Some("https://example.com/".to_string()),
 			probing_config: None,
 			async_payments_role: Some(AsyncPaymentsRole::Server),
+			accept_inbound_channels: true,
 			enable_zero_fee_commitments: false,
 			anchor_per_channel_reserve_sats: 10000,
 			forwarded_payment_tracking_mode: ForwardedPaymentTrackingMode::default(),
@@ -2792,6 +2815,7 @@ mod tests {
 		assert!(config.lsps2_service_config.is_none());
 		assert_eq!(config.pathfinding_scores_source_url, expected.pathfinding_scores_source_url);
 		assert!(matches!(config.async_payments_role, Some(AsyncPaymentsRole::Server)));
+		assert_eq!(config.accept_inbound_channels, expected.accept_inbound_channels);
 		assert_eq!(config.enable_zero_fee_commitments, expected.enable_zero_fee_commitments);
 		assert_eq!(
 			config.anchor_per_channel_reserve_sats,
@@ -2905,6 +2929,7 @@ mod tests {
 			pathfinding_scores_source_url: Some("https://example.com/".to_string()),
 			probing_config: None,
 			async_payments_role: Some(AsyncPaymentsRole::Server),
+			accept_inbound_channels: true,
 			enable_zero_fee_commitments: false,
 			anchor_per_channel_reserve_sats: 10000,
 			forwarded_payment_tracking_mode: ForwardedPaymentTrackingMode::default(),
@@ -2935,6 +2960,7 @@ mod tests {
 		assert_eq!(config.lsps2_service_config.is_some(), expected.lsps2_service_config.is_some());
 		assert_eq!(config.pathfinding_scores_source_url, expected.pathfinding_scores_source_url);
 		assert!(matches!(config.async_payments_role, Some(AsyncPaymentsRole::Server)));
+		assert_eq!(config.accept_inbound_channels, expected.accept_inbound_channels);
 		assert_eq!(config.enable_zero_fee_commitments, expected.enable_zero_fee_commitments);
 		assert_eq!(
 			config.anchor_per_channel_reserve_sats,
@@ -3429,6 +3455,19 @@ mod tests {
 		assert_eq!(args_config.probing_max_locked_msat, Some(500_000));
 		assert_eq!(args_config.probing_diversity_penalty_msat, Some(250));
 		assert_eq!(args_config.probing_cooldown_secs, Some(1800));
+	}
+
+	#[test]
+	fn test_inbound_channels_default_and_cli_opt_out() {
+		let mut args = default_args_config();
+		args.node_accept_inbound_channels = None;
+		assert!(load_config(&args).unwrap().accept_inbound_channels);
+
+		let cli =
+			ArgsConfig::try_parse_from(["ldk-server", "--node-accept-inbound-channels", "false"])
+				.unwrap();
+		args.node_accept_inbound_channels = cli.node_accept_inbound_channels;
+		assert!(!load_config(&args).unwrap().accept_inbound_channels);
 	}
 
 	#[test]

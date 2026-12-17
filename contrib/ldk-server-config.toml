@@ -8,6 +8,7 @@ alias = "ldk_server"                          # Lightning node alias
 #pathfinding_scores_source_url = "https://rapidsync.lightningdevkit.org/scoring/scorer.bin"  # External pathfinding scores source (optional, defaults to this URL on mainnet; set to "" to disable)
 #rgs_server_url = "https://rapidsync.lightningdevkit.org/snapshot/v2/"  # Optional: RGS URL for rapid gossip sync
 #async_payments_role = "client"               # Optional async payments role: "client" or "server"
+#accept_inbound_channels = true               # Set false to reject all peer-initiated channel opens
 #enable_zero_fee_commitments = false          # Enable zero-fee commitment channels (default: false)
 #anchor_per_channel_reserve_sats = 25000      # On-chain sats reserved per anchor channel for fee-bumping (default: 25000)
 # WARNING: setting `anchor_per_channel_reserve_sats = 0` allows inbound anchor channels
