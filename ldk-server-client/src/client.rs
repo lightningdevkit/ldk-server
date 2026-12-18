@@ -372,8 +372,10 @@ impl LdkServerClient {
 		self.grpc_unary(&request, SPLICE_OUT_PATH).await
 	}
 
-	/// Initiate a fee bump for a pending splice, preserving its amount and destination.
-	/// This does not support general channel-opening fee bumping or a caller-selected fee rate.
+	/// Initiate a fee bump for a pending splice, preserving its amount and destination. Set
+	/// `min_fee_rate_sat_per_vb` to choose the minimum fee rate of the replacement transaction;
+	/// if unset, a fee rate estimate is used.
+	/// This does not support general channel-opening fee bumping.
 	/// Returns an error if the channel has no pending splice.
 	pub async fn bump_channel_funding_fee(
 		&self, request: BumpChannelFundingFeeRequest,

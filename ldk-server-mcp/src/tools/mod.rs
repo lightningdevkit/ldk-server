@@ -353,14 +353,14 @@ pub fn build_tool_registry() -> ToolRegistry {
 		tool_spec(
 			"splice_out",
 			SPLICE_OUT_PATH,
-			"Decrease a channel's balance by splicing out to on-chain",
+			"Decrease a channel's balance by splicing a given amount, or the maximum available, out to on-chain",
 			schema::splice_out_schema,
 			|client, args| Box::pin(handlers::handle_splice_out(client, args)),
 		),
 		tool_spec(
 			"bump_channel_funding_fee",
 			BUMP_CHANNEL_FUNDING_FEE_PATH,
-			"Bump a pending splice fee, preserving its amount and destination. No general channel-opening fee bumping or caller-selected fee rate. Returns empty success when initiated",
+			"Bump a pending splice fee. A splice-out keeps its payout and destination; the on-chain wallet may fund the entire output and fee to preserve it. Bumping an all-funds splice-in can change the amount added to the channel. No general channel-opening fee bumping. Returns empty success when initiated",
 			schema::bump_channel_funding_fee_schema,
 			|client, args| Box::pin(handlers::handle_bump_channel_funding_fee(client, args)),
 		),

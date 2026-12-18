@@ -204,6 +204,13 @@ message Bolt11ReceiveForHashRequest {
   // The hex-encoded 32-byte payment hash to use for the invoice.
   // Use a new payment hash for each invoice. Reuse is unsafe and can cause loss of funds.
   string payment_hash = 4;
+
+  // The minimum number of blocks the payment's final HTLC must leave until it expires, giving
+  // that much more time to obtain the preimage. The invoice requests three blocks more than
+  // this value, and an HTLC arriving with fewer blocks left is failed back without a
+  // `PaymentClaimable` event. Must fit in 16 bits and requires `amount_msat` to be set.
+  // If unset, LDK Node's default is used.
+  optional uint32 min_final_cltv_expiry_delta = 5;
 }
 
 // The response for the `Bolt11ReceiveForHash` RPC. On failure, a gRPC error status is returned.
@@ -216,6 +223,8 @@ message Bolt11ReceiveForHashResponse {
 }
 
 // Manually claim a payment for a given payment ID with the corresponding preimage.
+// Calling this approves claiming the payment reported by the `PaymentClaimable` event. Validate
+// the event's `claimable_amount_msat` against the expected amount before claiming.
 // This should be used to claim payments created via `Bolt11ReceiveForHash`, `Bolt11ReceiveViaJitChannelForHash` or `Bolt11ReceiveVariableAmountViaJitChannelForHash`.
 // See more: https://docs.rs/ldk-node/latest/ldk_node/payment/struct.Bolt11Payment.html#method.claim_for_id
 message Bolt11ClaimForIdRequest {
@@ -223,12 +232,8 @@ message Bolt11ClaimForIdRequest {
   // The hex-encoded 32-byte payment ID from `PaymentClaimable`.
   string payment_id = 1;
 
-  // The claimable amount in millisatoshis from the PaymentClaimable event.
-  // LDK Node rejects a value below its stored payment amount, less any skimmed fee.
-  // A larger value passes this check. This is not an exact amount check or a request
-  // to claim that many millisatoshis. Validate the event's amount before claiming.
-  // If not provided, skips this amount check.
-  optional uint64 claimable_amount_msat = 2;
+  reserved 2;
+  reserved "claimable_amount_msat";
 
   // The hex-encoded 32-byte payment preimage.
   string preimage = 3;
@@ -264,8 +269,8 @@ message Bolt11ReceiveViaJitChannelRequest {
   // Invoice expiry time in seconds.
   uint32 expiry_secs = 3;
 
-  // Optional upper bound for the total fee an LSP may deduct when opening the JIT channel.
-  optional uint64 max_total_lsp_fee_limit_msat = 4;
+  reserved 4;
+  reserved "max_total_lsp_fee_limit_msat";
 }
 
 // The response for the `Bolt11ReceiveViaJitChannel` RPC. On failure, a gRPC error status is returned.
@@ -287,9 +292,8 @@ message Bolt11ReceiveVariableAmountViaJitChannelRequest {
   // Invoice expiry time in seconds.
   uint32 expiry_secs = 2;
 
-  // Optional upper bound for the proportional fee, in parts-per-million millisatoshis, that an
-  // LSP may deduct when opening the JIT channel.
-  optional uint64 max_proportional_lsp_fee_limit_ppm_msat = 3;
+  reserved 3;
+  reserved "max_proportional_lsp_fee_limit_ppm_msat";
 }
 
 // The response for the `Bolt11ReceiveVariableAmountViaJitChannel` RPC. On failure, a gRPC error status is returned.
@@ -316,8 +320,8 @@ message Bolt11ReceiveViaJitChannelForHashRequest {
   // Invoice expiry time in seconds.
   uint32 expiry_secs = 3;
 
-  // Optional upper bound for the total fee an LSP may deduct when opening the JIT channel.
-  optional uint64 max_total_lsp_fee_limit_msat = 4;
+  reserved 4;
+  reserved "max_total_lsp_fee_limit_msat";
 
   // The hex-encoded 32-byte payment hash to use for the invoice.
   // Use a new payment hash for each invoice. Reuse is unsafe and can cause loss of funds.
@@ -344,9 +348,8 @@ message Bolt11ReceiveVariableAmountViaJitChannelForHashRequest {
   // Invoice expiry time in seconds.
   uint32 expiry_secs = 2;
 
-  // Optional upper bound for the proportional fee, in parts-per-million millisatoshis, that an
-  // LSP may deduct when opening the JIT channel.
-  optional uint64 max_proportional_lsp_fee_limit_ppm_msat = 3;
+  reserved 3;
+  reserved "max_proportional_lsp_fee_limit_ppm_msat";
 
   // The hex-encoded 32-byte payment hash to use for the invoice.
   // Use a new payment hash for each invoice. Reuse is unsafe and can cause loss of funds.
@@ -599,7 +602,7 @@ message SpontaneousSendProbesRequest {
 // The response for SpontaneousSendProbes. Probe outcomes are reflected in the scorer.
 message SpontaneousSendProbesResponse {}
 
-// Selects all available on-chain funds.
+// Selects all available funds.
 message AllFunds {}
 
 // Creates a new outbound channel to the given remote node.
@@ -633,6 +636,11 @@ message OpenChannelRequest {
 
   // Allow the counterparty to spend all its channel balance. This cannot be set together with `announce_channel`.
   bool disable_counterparty_reserve = 7;
+
+  // The fee rate in satoshis per virtual byte to use for the funding transaction. With
+  // `all_funds`, it also determines the rate at which the maximum channel amount is computed.
+  // If unset, a fee rate estimate from the configured chain source is used.
+  optional uint64 fee_rate_sat_per_vb = 9;
 }
 
 // The response for the `OpenChannel` RPC. On failure, a gRPC error status is returned.
@@ -660,13 +668,20 @@ message SpliceInRequest {
     // Splice in all available confirmed on-chain funds, minus fees and any required Anchor channel reserves.
     AllFunds all_funds = 4;
   }
+
+  // The minimum fee rate in satoshis per virtual byte for our contribution to the splice
+  // transaction. We may pay up to 1.5 times this rate when replacing a pending splice or when
+  // the counterparty splices concurrently. If unset, a fee rate estimate from the configured
+  // chain source is used.
+  optional uint64 min_fee_rate_sat_per_vb = 5;
 }
 
 // The response for the `SpliceIn` RPC. On failure, a gRPC error status is returned.
 message SpliceInResponse {}
 
-// Decreases the channel balance by the given amount.
+// Decreases the channel balance by the given amount, or by the maximum available amount.
 // See more: https://docs.rs/ldk-node/latest/ldk_node/struct.Node.html#method.splice_out
+// and https://docs.rs/ldk-node/latest/ldk_node/struct.Node.html#method.splice_out_max
 message SpliceOutRequest {
 
   // The local `user_channel_id` of this channel.
@@ -680,8 +695,23 @@ message SpliceOutRequest {
   // If not set, an address from the node's on-chain wallet will be used.
   optional string address = 3;
 
-  // The amount of sats to splice out of the channel.
-  uint64 splice_amount_sats = 4;
+  // Required. The funds to splice out of the channel.
+  oneof amount {
+    // Splice out the given amount of satoshis. This is the destination output value, so the
+    // amount plus fees must fit within the channel's `next_splice_out_maximum_sat`.
+    uint64 splice_amount_sats = 4;
+
+    // Splice out the maximum available channel balance, i.e., the channel's
+    // `next_splice_out_maximum_sat` minus splice transaction fees. The channel stays open and
+    // retains its required reserve.
+    AllFunds all_funds = 5;
+  }
+
+  // The minimum fee rate in satoshis per virtual byte for our contribution to the splice
+  // transaction. We may pay up to 1.5 times this rate when replacing a pending splice or when
+  // the counterparty splices concurrently. If unset, a fee rate estimate from the configured
+  // chain source is used.
+  optional uint64 min_fee_rate_sat_per_vb = 6;
 }
 
 // The response for the `SpliceOut` RPC. On failure, a gRPC error status is returned.
@@ -693,13 +723,23 @@ message SpliceOutResponse {
 
 // Replace a pending splice transaction with a higher-fee transaction.
 // This does not support general channel-opening fee bumping.
-// LDK Node selects the fee rate; callers cannot set it.
+//
+// The splice's amount and destination are preserved. A splice-out's output is never reduced to
+// pay the higher fee: if the channel balance cannot cover it, the on-chain wallet may fund the
+// entire output and fee instead, leaving the channel balance unwithdrawn. The bump fails if it
+// would spend part of the anchor reserve. Bumping a splice-in of all funds can change the
+// amount added to the channel.
 message BumpChannelFundingFeeRequest {
   // The local user channel ID as a decimal u128 string.
   string user_channel_id = 1;
 
   // The hex-encoded public key of the channel's peer.
   string counterparty_node_id = 2;
+
+  // The minimum fee rate in satoshis per virtual byte for the replacement transaction. It is
+  // raised to the minimum RBF fee rate when required. If unset, a fee rate estimate from the
+  // configured chain source is used.
+  optional uint64 min_fee_rate_sat_per_vb = 3;
 }
 
 // The pending splice fee bump was initiated. Confirmation is asynchronous.
@@ -959,6 +999,9 @@ message GetBalancesResponse {
   // The currently spendable balance of our on-chain wallet.
   //
   // This includes any sufficiently confirmed funds, minus `total_anchor_channels_reserve_sats`.
+  // Wallet outputs selected as inputs of a channel funding or splice transaction that has yet
+  // to confirm are excluded, but remain part of `total_onchain_balance_sats` until a wallet
+  // sync sees that transaction.
   uint64 spendable_onchain_balance_sats = 2;
 
   // The share of our total balance that we retain as an emergency reserve to (hopefully) be
@@ -1348,8 +1391,9 @@ service LightningNode {
   rpc SpliceIn(SpliceInRequest) returns (SpliceInResponse);
   // Splice funds out of a channel.
   rpc SpliceOut(SpliceOutRequest) returns (SpliceOutResponse);
-  // Bump the fee of a pending splice.
-  // Channel-open funding transactions and caller-selected fee rates are not supported.
+  // Bump the fee of a pending splice. The request's `min_fee_rate_sat_per_vb` optionally sets
+  // the minimum fee rate of the replacement transaction.
+  // Channel-open funding transactions are not supported.
   rpc BumpChannelFundingFee(BumpChannelFundingFeeRequest) returns (BumpChannelFundingFeeResponse);
   // Update the config for a channel.
   rpc UpdateChannelConfig(UpdateChannelConfigRequest) returns (UpdateChannelConfigResponse);

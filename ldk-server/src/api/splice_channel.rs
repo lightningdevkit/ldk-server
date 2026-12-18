@@ -13,15 +13,15 @@ use std::sync::Arc;
 use ldk_node::bitcoin::secp256k1::PublicKey;
 use ldk_node::bitcoin::Address;
 use ldk_node::UserChannelId;
-use ldk_server_grpc::api::splice_in_request::Amount;
 use ldk_server_grpc::api::{
-	BumpChannelFundingFeeRequest, BumpChannelFundingFeeResponse, SpliceInRequest, SpliceInResponse,
-	SpliceOutRequest, SpliceOutResponse,
+	splice_in_request, splice_out_request, BumpChannelFundingFeeRequest,
+	BumpChannelFundingFeeResponse, SpliceInRequest, SpliceInResponse, SpliceOutRequest,
+	SpliceOutResponse,
 };
 
 use crate::api::error::LdkServerError;
 use crate::api::error::LdkServerErrorCode::InvalidRequestError;
-use crate::api::require_amount;
+use crate::api::{parse_fee_rate, require_amount};
 use crate::service::Context;
 
 pub(crate) async fn handle_splice_in_request(
@@ -30,12 +30,17 @@ pub(crate) async fn handle_splice_in_request(
 	let user_channel_id = parse_user_channel_id(&request.user_channel_id)?;
 	let counterparty_node_id = parse_counterparty_node_id(&request.counterparty_node_id)?;
 
+	let min_fee_rate = parse_fee_rate(request.min_fee_rate_sat_per_vb)?;
+
 	match require_amount(request.amount)? {
-		Amount::SpliceAmountSats(amount_sats) => {
-			context.node.splice_in(&user_channel_id, counterparty_node_id, amount_sats)?
-		},
-		Amount::AllFunds(_) => {
-			context.node.splice_in_with_all(&user_channel_id, counterparty_node_id)?
+		splice_in_request::Amount::SpliceAmountSats(amount_sats) => context.node.splice_in(
+			&user_channel_id,
+			counterparty_node_id,
+			amount_sats,
+			min_fee_rate,
+		)?,
+		splice_in_request::Amount::AllFunds(_) => {
+			context.node.splice_in_with_all(&user_channel_id, counterparty_node_id, min_fee_rate)?
 		},
 	}
 
@@ -47,6 +52,8 @@ pub(crate) async fn handle_splice_out_request(
 ) -> Result<SpliceOutResponse, LdkServerError> {
 	let user_channel_id = parse_user_channel_id(&request.user_channel_id)?;
 	let counterparty_node_id = parse_counterparty_node_id(&request.counterparty_node_id)?;
+	let amount = require_amount(request.amount)?;
+	let min_fee_rate = parse_fee_rate(request.min_fee_rate_sat_per_vb)?;
 
 	let address = request
 		.address
@@ -63,12 +70,21 @@ pub(crate) async fn handle_splice_out_request(
 			)
 		})?;
 
-	context.node.splice_out(
-		&user_channel_id,
-		counterparty_node_id,
-		&address,
-		request.splice_amount_sats,
-	)?;
+	match amount {
+		splice_out_request::Amount::SpliceAmountSats(amount_sats) => context.node.splice_out(
+			&user_channel_id,
+			counterparty_node_id,
+			&address,
+			amount_sats,
+			min_fee_rate,
+		)?,
+		splice_out_request::Amount::AllFunds(_) => context.node.splice_out_max(
+			&user_channel_id,
+			counterparty_node_id,
+			&address,
+			min_fee_rate,
+		)?,
+	}
 
 	Ok(SpliceOutResponse { address: address.to_string() })
 }
@@ -78,7 +94,8 @@ pub(crate) async fn handle_bump_channel_funding_fee_request(
 ) -> Result<BumpChannelFundingFeeResponse, LdkServerError> {
 	let user_channel_id = parse_user_channel_id(&request.user_channel_id)?;
 	let counterparty_node_id = parse_counterparty_node_id(&request.counterparty_node_id)?;
-	context.node.bump_channel_funding_fee(&user_channel_id, counterparty_node_id)?;
+	let min_fee_rate = parse_fee_rate(request.min_fee_rate_sat_per_vb)?;
+	context.node.bump_channel_funding_fee(&user_channel_id, counterparty_node_id, min_fee_rate)?;
 	Ok(BumpChannelFundingFeeResponse {})
 }
 

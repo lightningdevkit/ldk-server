@@ -22,6 +22,15 @@ alias = "ldk_server"                          # Lightning node alias
 # "stats" updates per-channel totals directly without storing individual forwards.
 #forwarded_payment_tracking_mode = "stats"    # Default: "stats"
 
+# Retry strategy for failed outbound payments. Set at most one of the two.
+#payment_retry_timeout_secs = 10               # Retry until this many seconds have passed (default: 10)
+#payment_retry_attempts = 3                    # Retry at most this many times instead of using a timeout
+
+# Disable all Lightning peer-to-peer connections, inbound and outbound. Chain sync and the
+# gRPC API are unaffected. Requires `listening_addresses`, `announcement_addresses`, and
+# `alias` to be unset.
+#disable_lightning_connections = false         # Default: false
+
 # Background probing service (optional)
 # CAUTION: Probes send real HTLCs and can lock outbound liquidity until they time out.
 # See docs/configuration.md for complete field descriptions.
@@ -33,11 +42,15 @@ alias = "ldk_server"                          # Lightning node alias
 # max_hops must be at least 2. LDK Node changes values greater than 19 to 19.
 #max_hops = 5                                  # Required for "random_walk". No default. Start with 5.
 #interval_secs = 10                            # Time between probe attempts (default: 10 seconds)
-# Built-in probes use at least 1000000 msat before routing fees. Lower limits prevent all probes.
+# A probe is skipped when its amount and routing fees exceed the remaining limit. By default,
+# built-in probes use 1000000 to 10000000 msat before routing fees.
 #max_locked_msat = 100000000                   # Maximum total in-flight probe liquidity (default: 100k sats)
 # This virtual scorer cost is not paid. It decreases to zero over 24 hours.
 #diversity_penalty_msat = 250                  # Optional. Only affects "high_degree".
 #cooldown_secs = 3600                          # Node re-probe cooldown for "high_degree" (default: 1 hour)
+# Bounds each built-in probe's amount is drawn from. Set both or neither. Size max_locked_msat accordingly.
+#min_amount_msat = 1000000                     # Default: 1k sats
+#max_amount_msat = 10000000                    # Default: 10k sats
 
 # Storage settings
 [storage.disk]
@@ -70,7 +83,7 @@ log_to_file = true                            # Enable logging to a file (defaul
 # For CA-signed certs, point cert_path/key_path to your ACME output files.
 #hosts = ["example.com"]                      # Allowed hosts for TLS, will always include "localhost" and "127.0.0.1"
 
-# Must set one of bitcoind, electrum, or esplora
+# Must set one of bitcoind or esplora
 
 # Bitcoin Core settings
 [bitcoind]
@@ -82,14 +95,14 @@ rpc_password = "polarpass"                    # RPC password
 # Normally the same host:port as rpc_address.
 #rest_address = "127.0.0.1:18444"
 
-# Electrum settings
-[electrum]
-server_url = "ssl://electrum.blockstream.info:50002"  # Electrum endpoint
-# server_url = "tcp://electrum.blockstream.info:50001"
-
 # Esplora settings
 [esplora]
 server_url = "https://mempool.space/api"      # Esplora endpoint
+
+# Maximum total fee in millisatoshis an LSPS2 LSP may deduct for opening a JIT channel.
+# Applies to all LSPS2 liquidity sources, in addition to the fee negotiated per payment.
+#[liquidity]
+#lsps2_max_total_lsp_fee_limit_msat = 5000000
 
 # LSPS Client Support
 # Repeat this section to register several LSPs. Supported protocols are discovered per
@@ -124,6 +137,7 @@ min_channel_opening_fee_msat = 10000000   # 10,000 satoshis
 min_channel_lifetime = 4320               # ~30 days
 
 # The maximum number of blocks that the client is allowed to set its `to_self_delay` parameter.
+# JIT channel opens to clients exceeding it fail. LDK-based clients default to 144 blocks.
 max_client_to_self_delay = 1440           # ~10 days
 
 # The minimum payment size that we will accept when opening a channel.
@@ -159,7 +173,7 @@ poll_metrics_interval = 60       # The polling interval for metrics in seconds. 
 
 # Tor Config
 [tor]
-# Only connections to OnionV3 peers will be made via this proxy; other connections (IPv4 peers, Electrum server) will not be routed over Tor.
+# Only connections to OnionV3 peers will be made via this proxy; other connections (IPv4 peers, chain data sources) will not be routed over Tor.
 #proxy_address = "127.0.0.1:9050"      # Tor daemon SOCKS proxy address.
 
 # Human-Readable Names (BIP 353) resolution

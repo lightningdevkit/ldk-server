@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
 
-use clap::Parser;
+use clap::parser::ValueSource;
+use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
 use ldk_node::bitcoin::secp256k1::PublicKey;
 use ldk_node::bitcoin::Network;
 use ldk_node::config::{
@@ -21,6 +22,7 @@ use ldk_node::config::{
 	HumanReadableNamesConfig,
 };
 use ldk_node::lightning::ln::msgs::SocketAddress;
+use ldk_node::lightning::ln::outbound_payment::Retry;
 use ldk_node::lightning::routing::gossip::NodeAlias;
 use ldk_node::liquidity::LSPS2ServiceConfig;
 use ldk_node::probing::{ProbingConfig, ProbingConfigBuilder};
@@ -87,6 +89,9 @@ pub struct Config {
 	pub metrics_password: Option<String>,
 	pub tor_config: Option<TorConfig>,
 	pub hrn_config: HumanReadableNamesConfig,
+	pub disable_lightning_connections: bool,
+	pub payment_retry_strategy: Option<Retry>,
+	pub lsps2_max_total_lsp_fee_limit_msat: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,10 +134,6 @@ pub enum ChainSource {
 		rest_port: Option<u16>,
 		wallet_rescan_from_height: Option<u32>,
 	},
-	Electrum {
-		server_url: String,
-		force_wallet_full_scan: bool,
-	},
 	Esplora {
 		server_url: String,
 		force_wallet_full_scan: bool,
@@ -155,7 +156,6 @@ struct ConfigBuilder {
 	grpc_service_address: Option<String>,
 	storage_dir_path: Option<String>,
 	ldk_node_postgres: Option<PostgresStorageConfig>,
-	electrum_url: Option<String>,
 	esplora_url: Option<String>,
 	bitcoind_rpc_address: Option<String>,
 	bitcoind_rpc_user: Option<String>,
@@ -183,6 +183,9 @@ struct ConfigBuilder {
 	metrics_password: Option<String>,
 	tor_proxy_address: Option<String>,
 	hrn: Option<HrnTomlConfig>,
+	disable_lightning_connections: Option<bool>,
+	payment_retry_timeout_secs: Option<u64>,
+	payment_retry_attempts: Option<u32>,
 }
 
 impl ConfigBuilder {
@@ -208,6 +211,12 @@ impl ConfigBuilder {
 				.forwarded_payment_tracking_mode
 				.or(self.forwarded_payment_tracking_mode.clone());
 			self.rgs_server_url = node.rgs_server_url.or(self.rgs_server_url.clone());
+			self.disable_lightning_connections =
+				node.disable_lightning_connections.or(self.disable_lightning_connections);
+			self.payment_retry_timeout_secs =
+				node.payment_retry_timeout_secs.or(self.payment_retry_timeout_secs);
+			self.payment_retry_attempts =
+				node.payment_retry_attempts.or(self.payment_retry_attempts);
 		}
 
 		if let Some(storage) = toml.storage {
@@ -226,10 +235,6 @@ impl ConfigBuilder {
 				bitcoind.rpc_password.or(self.bitcoind_rpc_password.clone());
 			self.bitcoind_rest_address =
 				bitcoind.rest_address.or(self.bitcoind_rest_address.clone());
-		}
-
-		if let Some(electrum) = toml.electrum {
-			self.electrum_url = Some(electrum.server_url);
 		}
 
 		if let Some(esplora) = toml.esplora {
@@ -368,6 +373,18 @@ impl ConfigBuilder {
 			self.forwarded_payment_tracking_mode = Some(mode.clone());
 		}
 
+		// The two options select one strategy, so either argument replaces both file values.
+		if args.node_payment_retry_timeout_secs.is_some()
+			|| args.node_payment_retry_attempts.is_some()
+		{
+			self.payment_retry_timeout_secs = args.node_payment_retry_timeout_secs;
+			self.payment_retry_attempts = args.node_payment_retry_attempts;
+		}
+
+		if let Some(disable_lightning_connections) = args.node_disable_lightning_connections {
+			self.disable_lightning_connections = Some(disable_lightning_connections);
+		}
+
 		if args.has_probing_options() {
 			let probing = self.probing.get_or_insert_default();
 			if let Some(probing_strategy) = &args.probing_strategy {
@@ -395,6 +412,12 @@ impl ConfigBuilder {
 			}
 			if let Some(cooldown_secs) = args.probing_cooldown_secs {
 				probing.cooldown_secs = Some(cooldown_secs);
+			}
+			if let Some(min_amount_msat) = args.probing_min_amount_msat {
+				probing.min_amount_msat = Some(min_amount_msat);
+			}
+			if let Some(max_amount_msat) = args.probing_max_amount_msat {
+				probing.max_amount_msat = Some(max_amount_msat);
 			}
 		}
 
@@ -500,10 +523,9 @@ impl ConfigBuilder {
 			|| self.bitcoind_rpc_user.is_some()
 			|| self.bitcoind_rpc_password.is_some()
 			|| self.bitcoind_rest_address.is_some();
-		let electrum_configured = self.electrum_url.is_some();
 		let esplora_configured = self.esplora_url.is_some();
 
-		let configured_sources_count = [rpc_configured, electrum_configured, esplora_configured]
+		let configured_sources_count = [rpc_configured, esplora_configured]
 			.iter()
 			.filter(|&&is_configured| is_configured)
 			.count();
@@ -519,7 +541,7 @@ impl ConfigBuilder {
 			if self.force_wallet_full_scan {
 				return Err(io::Error::new(
 					io::ErrorKind::InvalidInput,
-					"`--force-wallet-full-scan` requires the Electrum or Esplora chain source.",
+					"`--force-wallet-full-scan` requires the Esplora chain source.",
 				));
 			}
 
@@ -550,17 +572,6 @@ impl ConfigBuilder {
 				rest_port,
 				wallet_rescan_from_height: self.rescan_from_height,
 			}
-		} else if let Some(url) = self.electrum_url {
-			if self.rescan_from_height.is_some() {
-				return Err(io::Error::new(
-					io::ErrorKind::InvalidInput,
-					"`--rescan-from-height` requires the bitcoind RPC chain source.",
-				));
-			}
-			ChainSource::Electrum {
-				server_url: url,
-				force_wallet_full_scan: self.force_wallet_full_scan,
-			}
 		} else if let Some(url) = self.esplora_url {
 			if self.rescan_from_height.is_some() {
 				return Err(io::Error::new(
@@ -575,7 +586,7 @@ impl ConfigBuilder {
 		} else {
 			return Err(io::Error::new(
 				io::ErrorKind::InvalidInput,
-				"No valid Chain Source configured. Provide Bitcoind, Electrum, or Esplora details.",
+				"No valid Chain Source configured. Provide Bitcoind or Esplora details.",
 			));
 		};
 
@@ -627,6 +638,9 @@ impl ConfigBuilder {
 		} else {
 			LdkNodeStorageConfig::Sqlite
 		};
+
+		let lsps2_max_total_lsp_fee_limit_msat =
+			self.lsps.as_ref().and_then(|liquidity| liquidity.lsps2_max_total_lsp_fee_limit_msat);
 
 		let lsps_client_config = self
 			.lsps
@@ -732,6 +746,31 @@ impl ConfigBuilder {
 			None => HumanReadableNamesConfig::default(),
 		};
 
+		let disable_lightning_connections = self.disable_lightning_connections.unwrap_or(false);
+		if disable_lightning_connections
+			&& listening_addrs.as_ref().is_some_and(|addrs| !addrs.is_empty())
+		{
+			return Err(io::Error::new(
+				io::ErrorKind::InvalidInput,
+				"`node.disable_lightning_connections` cannot be set together with listening addresses",
+			));
+		}
+
+		let payment_retry_strategy =
+			match (self.payment_retry_timeout_secs, self.payment_retry_attempts) {
+				(Some(_), Some(_)) => {
+					return Err(io::Error::new(
+						io::ErrorKind::InvalidInput,
+						"Only one of `node.payment_retry_timeout_secs` and `node.payment_retry_attempts` can be set",
+					));
+				},
+				(Some(timeout_secs), None) => {
+					Some(Retry::Timeout(Duration::from_secs(timeout_secs)))
+				},
+				(None, Some(attempts)) => Some(Retry::Attempts(attempts)),
+				(None, None) => None,
+			};
+
 		Ok(Config {
 			network,
 			listening_addrs,
@@ -765,6 +804,9 @@ impl ConfigBuilder {
 			metrics_password,
 			tor_config: tor_proxy_address.map(|proxy_address| TorConfig { proxy_address }),
 			hrn_config,
+			disable_lightning_connections,
+			payment_retry_strategy,
+			lsps2_max_total_lsp_fee_limit_msat,
 		})
 	}
 }
@@ -776,7 +818,6 @@ pub struct TomlConfig {
 	node: Option<NodeConfig>,
 	storage: Option<StorageConfig>,
 	bitcoind: Option<BitcoindConfig>,
-	electrum: Option<ElectrumConfig>,
 	esplora: Option<EsploraConfig>,
 	liquidity: Option<LiquidityConfig>,
 	log: Option<LogConfig>,
@@ -801,6 +842,9 @@ struct NodeConfig {
 	anchor_per_channel_reserve_sats: Option<u64>,
 	forwarded_payment_tracking_mode: Option<String>,
 	rgs_server_url: Option<String>,
+	disable_lightning_connections: Option<bool>,
+	payment_retry_timeout_secs: Option<u64>,
+	payment_retry_attempts: Option<u32>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -835,12 +879,6 @@ struct BitcoindConfig {
 	/// RPC (RPC is still used for calls REST doesn't support, e.g. transaction broadcast).
 	/// This is normally the same host:port as `rpc_address`.
 	rest_address: Option<String>,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct ElectrumConfig {
-	server_url: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -887,6 +925,8 @@ struct ProbingTomlConfig {
 	max_locked_msat: Option<u64>,
 	diversity_penalty_msat: Option<u64>,
 	cooldown_secs: Option<u64>,
+	min_amount_msat: Option<u64>,
+	max_amount_msat: Option<u64>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -1013,6 +1053,8 @@ fn build_probing_config(config: Option<ProbingTomlConfig>) -> io::Result<Option<
 		max_locked_msat,
 		diversity_penalty_msat,
 		cooldown_secs,
+		min_amount_msat,
+		max_amount_msat,
 	} = config;
 
 	let strategy = strategy.ok_or_else(|| missing_field_err("probing.strategy"))?;
@@ -1073,6 +1115,23 @@ fn build_probing_config(config: Option<ProbingTomlConfig>) -> io::Result<Option<
 	if let Some(cooldown_secs) = cooldown_secs {
 		builder.cooldown(Duration::from_secs(cooldown_secs));
 	}
+	match (min_amount_msat, max_amount_msat) {
+		(Some(min_amount_msat), Some(max_amount_msat)) => {
+			builder.amount_range_msat(min_amount_msat, max_amount_msat).map_err(|_| {
+				io::Error::new(
+					io::ErrorKind::InvalidInput,
+					"`probing.min_amount_msat` must not exceed `probing.max_amount_msat`",
+				)
+			})?;
+		},
+		(None, None) => {},
+		_ => {
+			return Err(io::Error::new(
+				io::ErrorKind::InvalidInput,
+				"`probing.min_amount_msat` and `probing.max_amount_msat` must be set together",
+			));
+		},
+	}
 
 	Ok(Some(builder.build()))
 }
@@ -1080,6 +1139,7 @@ fn build_probing_config(config: Option<ProbingTomlConfig>) -> io::Result<Option<
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct LiquidityConfig {
+	lsps2_max_total_lsp_fee_limit_msat: Option<u64>,
 	lsps_client: Option<Vec<LSPSClientTomlConfig>>,
 	lsps2_service: Option<LSPS2ServiceTomlConfig>,
 }
@@ -1293,7 +1353,7 @@ pub struct ArgsConfig {
 	#[arg(
 		long,
 		env = "LDK_SERVER_FORCE_WALLET_FULL_SCAN",
-		help = "Force wallet full scans until one succeeds. Only supported with Electrum and Esplora chain sources."
+		help = "Force wallet full scans until one succeeds. Only supported with the Esplora chain source."
 	)]
 	force_wallet_full_scan: bool,
 
@@ -1371,6 +1431,27 @@ pub struct ArgsConfig {
 
 	#[arg(
 		long,
+		env = "LDK_SERVER_NODE_PAYMENT_RETRY_TIMEOUT_SECS",
+		help = "Retry failed outbound payments until this many seconds have passed. Replaces any retry strategy set in the config file, and as a flag also one set in the environment. Cannot be set together with the retry attempts from the same source."
+	)]
+	node_payment_retry_timeout_secs: Option<u64>,
+
+	#[arg(
+		long,
+		env = "LDK_SERVER_NODE_PAYMENT_RETRY_ATTEMPTS",
+		help = "Retry failed outbound payments at most this many times. Replaces any retry strategy set in the config file, and as a flag also one set in the environment. Cannot be set together with the retry timeout from the same source."
+	)]
+	node_payment_retry_attempts: Option<u32>,
+
+	#[arg(
+		long,
+		env = "LDK_SERVER_NODE_DISABLE_LIGHTNING_CONNECTIONS",
+		help = "Whether to disable all Lightning peer-to-peer connections, inbound and outbound. Requires the listening addresses, announcement addresses, and alias to be unset. Defaults to false."
+	)]
+	node_disable_lightning_connections: Option<bool>,
+
+	#[arg(
+		long,
 		env = "LDK_SERVER_PROBING_STRATEGY",
 		help = "Enable background probing with `high_degree` or `random_walk`."
 	)]
@@ -1420,6 +1501,20 @@ pub struct ArgsConfig {
 
 	#[arg(
 		long,
+		env = "LDK_SERVER_PROBING_MIN_AMOUNT_MSAT",
+		help = "Lower bound in millisatoshis of the amount each background probe is drawn from. The upper bound must be set as well, here or in the config file."
+	)]
+	probing_min_amount_msat: Option<u64>,
+
+	#[arg(
+		long,
+		env = "LDK_SERVER_PROBING_MAX_AMOUNT_MSAT",
+		help = "Upper bound in millisatoshis of the amount each background probe is drawn from. The lower bound must be set as well, here or in the config file."
+	)]
+	probing_max_amount_msat: Option<u64>,
+
+	#[arg(
+		long,
 		env = "LDK_SERVER_METRICS_ENABLED",
 		help = "The option to enable the metrics endpoint. WARNING: This endpoint is unauthenticated."
 	)]
@@ -1450,12 +1545,31 @@ pub struct ArgsConfig {
 	#[arg(
 		long,
 		env = "LDK_SERVER_TOR_PROXY_ADDRESS",
-		help = "Tor daemon SOCKS proxy address. Only connections to OnionV3 peers will be made via this proxy; other connections (IPv4 peers, Electrum server) will not be routed over Tor."
+		help = "Tor daemon SOCKS proxy address. Only connections to OnionV3 peers will be made via this proxy; other connections (IPv4 peers, chain data sources) will not be routed over Tor."
 	)]
 	tor_proxy_address: Option<String>,
 }
 
 impl ArgsConfig {
+	/// Parses the command line and environment, exiting with a usage error if they are invalid.
+	pub fn parse_args() -> Self {
+		Self::from_matches(&Self::command().get_matches()).unwrap_or_else(|e| e.exit())
+	}
+
+	fn from_matches(matches: &ArgMatches) -> Result<Self, clap::Error> {
+		let mut args = Self::from_arg_matches(matches)?;
+
+		// The two retry options select one strategy, so a flag for one of them takes precedence
+		// over an environment variable for the other.
+		let is_flag = |option| matches.value_source(option) == Some(ValueSource::CommandLine);
+		match (is_flag("node_payment_retry_timeout_secs"), is_flag("node_payment_retry_attempts")) {
+			(true, false) => args.node_payment_retry_attempts = None,
+			(false, true) => args.node_payment_retry_timeout_secs = None,
+			_ => {},
+		}
+		Ok(args)
+	}
+
 	fn has_probing_options(&self) -> bool {
 		self.probing_strategy.is_some()
 			|| self.probing_top_node_count.is_some()
@@ -1464,6 +1578,8 @@ impl ArgsConfig {
 			|| self.probing_max_locked_msat.is_some()
 			|| self.probing_diversity_penalty_msat.is_some()
 			|| self.probing_cooldown_secs.is_some()
+			|| self.probing_min_amount_msat.is_some()
+			|| self.probing_max_amount_msat.is_some()
 	}
 }
 
@@ -1532,6 +1648,7 @@ fn parse_host_port(addr: &str) -> io::Result<(String, u16)> {
 mod tests {
 	use std::fs;
 	use std::str::FromStr;
+	use std::sync::atomic::{AtomicUsize, Ordering};
 
 	use clap::Parser;
 	use ldk_node::bitcoin::secp256k1::PublicKey;
@@ -1619,6 +1736,9 @@ mod tests {
 			node_enable_zero_fee_commitments: Some(false),
 			node_anchor_per_channel_reserve_sats: Some(10000),
 			node_forwarded_payment_tracking_mode: None,
+			node_payment_retry_timeout_secs: None,
+			node_payment_retry_attempts: None,
+			node_disable_lightning_connections: None,
 			probing_strategy: None,
 			probing_top_node_count: None,
 			probing_max_hops: None,
@@ -1626,6 +1746,8 @@ mod tests {
 			probing_max_locked_msat: None,
 			probing_diversity_penalty_msat: None,
 			probing_cooldown_secs: None,
+			probing_min_amount_msat: None,
+			probing_max_amount_msat: None,
 			metrics_enabled: false,
 			poll_metrics_interval: None,
 			metrics_username: None,
@@ -1664,6 +1786,9 @@ mod tests {
 			node_enable_zero_fee_commitments: None,
 			node_anchor_per_channel_reserve_sats: None,
 			node_forwarded_payment_tracking_mode: None,
+			node_payment_retry_timeout_secs: None,
+			node_payment_retry_attempts: None,
+			node_disable_lightning_connections: None,
 			probing_strategy: None,
 			probing_top_node_count: None,
 			probing_max_hops: None,
@@ -1671,6 +1796,8 @@ mod tests {
 			probing_max_locked_msat: None,
 			probing_diversity_penalty_msat: None,
 			probing_cooldown_secs: None,
+			probing_min_amount_msat: None,
+			probing_max_amount_msat: None,
 			metrics_enabled: false,
 			poll_metrics_interval: None,
 			metrics_username: None,
@@ -1795,6 +1922,9 @@ mod tests {
 				proxy_address: SocketAddress::from_str("127.0.0.1:9050").unwrap(),
 			}),
 			hrn_config: HumanReadableNamesConfig::default(),
+			disable_lightning_connections: false,
+			payment_retry_strategy: None,
+			lsps2_max_total_lsp_fee_limit_msat: None,
 		};
 
 		assert_eq!(config.listening_addrs, expected.listening_addrs);
@@ -1824,61 +1954,6 @@ mod tests {
 		);
 		assert_eq!(config.metrics_enabled, expected.metrics_enabled);
 		assert_eq!(config.tor_config, expected.tor_config);
-		// Test case where only electrum is set
-
-		let toml_config = r#"
-			[node]
-			network = "regtest"
-			listening_addresses = ["localhost:3001"]
-			announcement_addresses = ["54.3.7.81:3001"]
-			grpc_service_address = "127.0.0.1:3002"
-			alias = "LDK Server"
-			pathfinding_scores_source_url = "https://example.com/"
-
-			[tls]
-			cert_path = "/path/to/tls.crt"
-			key_path = "/path/to/tls.key"
-			hosts = ["example.com", "ldk-server.local"]
-
-			[storage.disk]
-			dir_path = "/tmp"
-
-			[log]
-			level = "Trace"
-			file = "/var/log/ldk-server.log"
-
-			[electrum]
-			server_url = "ssl://electrum.blockstream.info:50002"
-
-			[[liquidity.lsps_client]]
-			node_pubkey = "0217890e3aad8d35bc054f43acc00084b25229ecff0ab68debd82883ad65ee8266"
-			address = "127.0.0.1:39735"
-			trust_peer_0conf = true
-
-			[liquidity.lsps2_service]
-			advertise_service = false
-			channel_opening_fee_ppm = 1000            # 0.1% fee
-			channel_over_provisioning_ppm = 500000    # 50% extra capacity
-			min_channel_opening_fee_msat = 10000000   # 10,000 satoshis
-			min_channel_lifetime = 4320               # ~30 days
-			max_client_to_self_delay = 1440           # ~10 days
-			min_payment_size_msat = 10000000          # 10,000 satoshis
-			max_payment_size_msat = 25000000000       # 0.25 BTC
-			client_trusts_lsp = true
-			disable_client_reserve = false
-			"#;
-
-		fs::write(storage_path.join(config_file_name), toml_config).unwrap();
-		let config = load_config(&args_config).unwrap();
-
-		let ChainSource::Electrum { server_url, force_wallet_full_scan } = config.chain_source
-		else {
-			panic!("unexpected chain source");
-		};
-
-		assert_eq!(server_url, "ssl://electrum.blockstream.info:50002");
-		assert!(!force_wallet_full_scan);
-
 		// Test case where only bitcoind is set
 
 		let toml_config = r#"
@@ -2775,6 +2850,9 @@ mod tests {
 			metrics_password: None,
 			tor_config: None,
 			hrn_config: HumanReadableNamesConfig::default(),
+			disable_lightning_connections: false,
+			payment_retry_strategy: None,
+			lsps2_max_total_lsp_fee_limit_msat: None,
 			log_max_size_bytes: 50 * 1024 * 1024,
 			log_rotation_interval_secs: 24 * 60 * 60,
 			log_max_files: 5,
@@ -2916,6 +2994,9 @@ mod tests {
 				proxy_address: SocketAddress::from_str("127.0.0.1:9050").unwrap(),
 			}),
 			hrn_config: HumanReadableNamesConfig::default(),
+			disable_lightning_connections: false,
+			payment_retry_strategy: None,
+			lsps2_max_total_lsp_fee_limit_msat: None,
 			log_max_size_bytes: 50 * 1024 * 1024,
 			log_rotation_interval_secs: 24 * 60 * 60,
 			log_max_files: 5,
@@ -3253,12 +3334,7 @@ mod tests {
 
 			let mut builder = ConfigBuilder::default();
 			builder.merge_toml(toml::from_str(&toml).unwrap());
-			let args = ArgsConfig::try_parse_from([
-				"ldk-server",
-				"--node-forwarded-payment-tracking-mode",
-				override_mode,
-			])
-			.unwrap();
+			let args = parse_args(&["--node-forwarded-payment-tracking-mode", override_mode]);
 			builder.merge_args(&args);
 			assert_eq!(builder.build().unwrap().forwarded_payment_tracking_mode, override_expected);
 		}
@@ -3429,6 +3505,304 @@ mod tests {
 		assert_eq!(args_config.probing_max_locked_msat, Some(500_000));
 		assert_eq!(args_config.probing_diversity_penalty_msat, Some(250));
 		assert_eq!(args_config.probing_cooldown_secs, Some(1800));
+	}
+
+	#[test]
+	fn test_probing_amount_range() {
+		let with_range = |min_amount_msat, max_amount_msat| ProbingTomlConfig {
+			strategy: Some("random_walk".to_string()),
+			max_hops: Some(5),
+			min_amount_msat,
+			max_amount_msat,
+			..ProbingTomlConfig::default()
+		};
+		assert!(build_probing_config(Some(with_range(Some(1_000), Some(2_000))))
+			.unwrap()
+			.is_some());
+		assert!(build_probing_config(Some(with_range(Some(2_000), Some(2_000))))
+			.unwrap()
+			.is_some());
+
+		let inverted =
+			build_probing_config(Some(with_range(Some(2_001), Some(2_000)))).unwrap_err();
+		assert!(inverted.to_string().contains("must not exceed"));
+		for (min, max) in [(Some(1_000), None), (None, Some(2_000))] {
+			let partial = build_probing_config(Some(with_range(min, max))).unwrap_err();
+			assert!(partial.to_string().contains("must be set together"));
+		}
+
+		let args_config =
+			parse_args(&["--probing-min-amount-msat", "1000", "--probing-max-amount-msat", "2000"]);
+		assert_eq!(args_config.probing_min_amount_msat, Some(1_000));
+		assert_eq!(args_config.probing_max_amount_msat, Some(2_000));
+		assert!(args_config.has_probing_options());
+	}
+
+	#[test]
+	fn test_probing_amount_range_merges_toml_and_args() {
+		let file_name = "test_probing_amount_range_merges_toml_and_args.toml";
+		let probing =
+			|bound: &str| format!("[probing]\nstrategy = \"random_walk\"\nmax_hops = 5\n{}", bound);
+		let args = |flag: &str, value: &str| parse_args(&[flag, value]);
+		let load = |bound: &str, flag: &str, value: &str| {
+			load_node_toml_with_args(file_name, "", &probing(bound), args(flag, value))
+		};
+
+		// Either bound may come from the file while the other comes from an argument.
+		assert!(load("min_amount_msat = 1000", "--probing-max-amount-msat", "2000")
+			.unwrap()
+			.probing_config
+			.is_some());
+		assert!(load("max_amount_msat = 2000", "--probing-min-amount-msat", "1000")
+			.unwrap()
+			.probing_config
+			.is_some());
+
+		// The bounds are validated once all sources are merged.
+		let inverted = load("min_amount_msat = 3000", "--probing-max-amount-msat", "2000");
+		assert!(inverted.unwrap_err().to_string().contains("must not exceed"));
+		let inverted = load("max_amount_msat = 2000", "--probing-min-amount-msat", "3000");
+		assert!(inverted.unwrap_err().to_string().contains("must not exceed"));
+		let partial = load("", "--probing-min-amount-msat", "1000");
+		assert!(partial.unwrap_err().to_string().contains("must be set together"));
+	}
+
+	fn load_node_toml_with_args(
+		file_name: &str, node_options: &str, extra: &str, mut args_config: ArgsConfig,
+	) -> io::Result<Config> {
+		let toml_config = format!(
+			r#"
+			[node]
+			network = "regtest"
+			{}
+
+			[bitcoind]
+			rpc_address = "127.0.0.1:8332"
+			rpc_user = "user"
+			rpc_password = "password"
+			{}
+			{}"#,
+			node_options,
+			extra,
+			lsps2_service_config_for_feature()
+		);
+		// Each call gets its own file, as the tests may run concurrently in several processes.
+		static NEXT_FILE_ID: AtomicUsize = AtomicUsize::new(0);
+		let path = std::env::temp_dir().join(format!(
+			"{}-{}-{}",
+			std::process::id(),
+			NEXT_FILE_ID.fetch_add(1, Ordering::Relaxed),
+			file_name
+		));
+		fs::write(&path, toml_config).unwrap();
+		args_config.config_file = Some(path.to_string_lossy().to_string());
+		let config = load_config(&args_config);
+		fs::remove_file(&path).unwrap();
+		config
+	}
+
+	/// Parses `args` without reading the `LDK_SERVER_*` environment variables, so that the result
+	/// does not depend on the inherited environment. Each `(option, value)` pair in `env` is
+	/// provided through an environment variable used by this call only.
+	fn parse_args_with_env(args: &[&str], env: &[(&str, &str)]) -> Result<ArgsConfig, clap::Error> {
+		static NEXT_VAR_ID: AtomicUsize = AtomicUsize::new(0);
+		let mut command = ArgsConfig::command().mut_args(|arg| arg.env(None::<&'static str>));
+		let mut vars = Vec::new();
+		for (option, value) in env {
+			let var: &'static str = Box::leak(
+				format!(
+					"LDK_SERVER_TEST_{}_{}",
+					NEXT_VAR_ID.fetch_add(1, Ordering::Relaxed),
+					option.to_uppercase()
+				)
+				.into_boxed_str(),
+			);
+			std::env::set_var(var, value);
+			command = command.mut_arg(option, |arg| arg.env(var));
+			vars.push(var);
+		}
+		let args = std::iter::once("ldk-server").chain(args.iter().copied());
+		let matches = command.try_get_matches_from(args);
+		vars.into_iter().for_each(|var| std::env::remove_var(var));
+		ArgsConfig::from_matches(&matches?)
+	}
+
+	fn parse_args(args: &[&str]) -> ArgsConfig {
+		parse_args_with_env(args, &[]).unwrap()
+	}
+
+	fn load_node_toml(file_name: &str, node_options: &str, extra: &str) -> io::Result<Config> {
+		load_node_toml_with_args(file_name, node_options, extra, empty_args_config())
+	}
+
+	#[test]
+	fn test_payment_retry_strategy() {
+		let file_name = "test_payment_retry_strategy.toml";
+		assert_eq!(load_node_toml(file_name, "", "").unwrap().payment_retry_strategy, None);
+		assert_eq!(
+			load_node_toml(file_name, "payment_retry_timeout_secs = 30", "")
+				.unwrap()
+				.payment_retry_strategy,
+			Some(Retry::Timeout(Duration::from_secs(30)))
+		);
+		assert_eq!(
+			load_node_toml(file_name, "payment_retry_attempts = 3", "")
+				.unwrap()
+				.payment_retry_strategy,
+			Some(Retry::Attempts(3))
+		);
+		let err = load_node_toml(
+			file_name,
+			"payment_retry_timeout_secs = 30\npayment_retry_attempts = 3",
+			"",
+		)
+		.unwrap_err();
+		assert!(err.to_string().contains("Only one of"));
+	}
+
+	#[test]
+	fn test_payment_retry_strategy_args_replace_toml() {
+		let file_name = "test_payment_retry_strategy_args_replace_toml.toml";
+		let args = |flag: &str, value: &str| parse_args(&[flag, value]);
+
+		// An argument selects the whole strategy, also when the file configures the other kind.
+		for toml in ["", "payment_retry_timeout_secs = 30", "payment_retry_attempts = 7"] {
+			assert_eq!(
+				load_node_toml_with_args(
+					file_name,
+					toml,
+					"",
+					args("--node-payment-retry-attempts", "3")
+				)
+				.unwrap()
+				.payment_retry_strategy,
+				Some(Retry::Attempts(3))
+			);
+			assert_eq!(
+				load_node_toml_with_args(
+					file_name,
+					toml,
+					"",
+					args("--node-payment-retry-timeout-secs", "5")
+				)
+				.unwrap()
+				.payment_retry_strategy,
+				Some(Retry::Timeout(Duration::from_secs(5)))
+			);
+		}
+
+		let both = parse_args(&[
+			"--node-payment-retry-timeout-secs",
+			"5",
+			"--node-payment-retry-attempts",
+			"3",
+		]);
+		let err = load_node_toml_with_args(file_name, "", "", both).unwrap_err();
+		assert!(err.to_string().contains("Only one of"));
+	}
+
+	#[test]
+	fn test_payment_retry_strategy_flag_overrides_env() {
+		let file_name = "test_payment_retry_strategy_flag_overrides_env.toml";
+		let timeout_env = ("node_payment_retry_timeout_secs", "7");
+		let attempts_env = ("node_payment_retry_attempts", "9");
+		let strategy = |args: &[&str], env: &[(&str, &str)]| {
+			let args = parse_args_with_env(args, env).unwrap();
+			load_node_toml_with_args(file_name, "payment_retry_attempts = 2", "", args)
+				.map(|config| config.payment_retry_strategy)
+		};
+
+		assert_eq!(
+			strategy(&[], &[timeout_env]).unwrap(),
+			Some(Retry::Timeout(Duration::from_secs(7)))
+		);
+		assert_eq!(strategy(&[], &[attempts_env]).unwrap(), Some(Retry::Attempts(9)));
+
+		// A flag selects the whole strategy, also when the environment configures the other kind.
+		assert_eq!(
+			strategy(&["--node-payment-retry-attempts", "3"], &[timeout_env]).unwrap(),
+			Some(Retry::Attempts(3))
+		);
+		assert_eq!(
+			strategy(&["--node-payment-retry-timeout-secs", "5"], &[attempts_env]).unwrap(),
+			Some(Retry::Timeout(Duration::from_secs(5)))
+		);
+		assert_eq!(
+			strategy(&["--node-payment-retry-attempts", "3"], &[attempts_env]).unwrap(),
+			Some(Retry::Attempts(3))
+		);
+
+		let err = strategy(&[], &[timeout_env, attempts_env]).unwrap_err();
+		assert!(err.to_string().contains("Only one of"));
+	}
+
+	#[test]
+	fn test_disable_lightning_connections() {
+		let file_name = "test_disable_lightning_connections.toml";
+		assert!(!load_node_toml(file_name, "", "").unwrap().disable_lightning_connections);
+		assert!(
+			load_node_toml(file_name, "disable_lightning_connections = true", "")
+				.unwrap()
+				.disable_lightning_connections
+		);
+		let err = load_node_toml(
+			file_name,
+			"disable_lightning_connections = true\nlistening_addresses = [\"localhost:3001\"]",
+			"",
+		)
+		.unwrap_err();
+		assert!(err.to_string().contains("disable_lightning_connections"));
+	}
+
+	#[test]
+	fn test_disable_lightning_connections_arg_overrides_toml() {
+		let file_name = "test_disable_lightning_connections_arg_overrides_toml.toml";
+		let args = |value: &str| parse_args(&["--node-disable-lightning-connections", value]);
+
+		for toml in ["", "disable_lightning_connections = false"] {
+			assert!(
+				load_node_toml_with_args(file_name, toml, "", args("true"))
+					.unwrap()
+					.disable_lightning_connections
+			);
+		}
+		assert!(
+			!load_node_toml_with_args(
+				file_name,
+				"disable_lightning_connections = true",
+				"",
+				args("false")
+			)
+			.unwrap()
+			.disable_lightning_connections
+		);
+		let err = load_node_toml_with_args(
+			file_name,
+			"listening_addresses = [\"localhost:3001\"]",
+			"",
+			args("true"),
+		)
+		.unwrap_err();
+		assert!(err.to_string().contains("disable_lightning_connections"));
+	}
+
+	#[test]
+	fn test_lsps2_max_total_lsp_fee_limit() {
+		let file_name = "test_lsps2_max_total_lsp_fee_limit.toml";
+		assert_eq!(
+			load_node_toml(file_name, "", "").unwrap().lsps2_max_total_lsp_fee_limit_msat,
+			None
+		);
+		assert_eq!(
+			load_node_toml(
+				file_name,
+				"",
+				"[liquidity]\nlsps2_max_total_lsp_fee_limit_msat = 5000000"
+			)
+			.unwrap()
+			.lsps2_max_total_lsp_fee_limit_msat,
+			Some(5_000_000)
+		);
 	}
 
 	#[test]
@@ -3635,39 +4009,24 @@ mod tests {
 
 	#[test]
 	fn test_rescan_from_height_rejects_non_bitcoind_chain_sources() {
-		for (config_file_name, chain_config) in [
-			(
-				"test_rescan_from_height_rejects_electrum.toml",
-				r#"
-				[node]
-				network = "regtest"
+		let config_file_name = "test_rescan_from_height_rejects_esplora.toml";
+		let chain_config = r#"
+			[node]
+			network = "regtest"
 
-				[electrum]
-				server_url = "ssl://electrum.blockstream.info:50002"
-				"#,
-			),
-			(
-				"test_rescan_from_height_rejects_esplora.toml",
-				r#"
-				[node]
-				network = "regtest"
+			[esplora]
+			server_url = "https://mempool.space/api"
+			"#;
+		let storage_path = std::env::temp_dir();
+		fs::write(storage_path.join(config_file_name), chain_config).unwrap();
+		let mut args_config = empty_args_config();
+		args_config.config_file =
+			Some(storage_path.join(config_file_name).to_string_lossy().to_string());
+		args_config.rescan_from_height = Some(144);
 
-				[esplora]
-				server_url = "https://mempool.space/api"
-				"#,
-			),
-		] {
-			let storage_path = std::env::temp_dir();
-			fs::write(storage_path.join(config_file_name), chain_config).unwrap();
-			let mut args_config = empty_args_config();
-			args_config.config_file =
-				Some(storage_path.join(config_file_name).to_string_lossy().to_string());
-			args_config.rescan_from_height = Some(144);
-
-			let err = load_config(&args_config).unwrap_err();
-			assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
-			assert!(err.to_string().contains("--rescan-from-height"));
-		}
+		let err = load_config(&args_config).unwrap_err();
+		assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+		assert!(err.to_string().contains("--rescan-from-height"));
 	}
 
 	#[test]
@@ -3679,48 +4038,31 @@ mod tests {
 	}
 
 	#[test]
-	fn test_force_wallet_full_scan_configures_electrum_and_esplora() {
-		for (config_file_name, chain_config) in [
-			(
-				"test_force_wallet_full_scan_electrum.toml",
-				r#"
-				[node]
-				network = "regtest"
+	fn test_force_wallet_full_scan_configures_esplora() {
+		let config_file_name = "test_force_wallet_full_scan_esplora.toml";
+		let chain_config = format!(
+			r#"
+			[node]
+			network = "regtest"
 
-				[electrum]
-				server_url = "ssl://electrum.blockstream.info:50002"
-				"#,
-			),
-			(
-				"test_force_wallet_full_scan_esplora.toml",
-				r#"
-				[node]
-				network = "regtest"
+			[esplora]
+			server_url = "https://mempool.space/api"
+			{}"#,
+			lsps2_service_config_for_feature()
+		);
+		let storage_path = std::env::temp_dir();
+		fs::write(storage_path.join(config_file_name), chain_config).unwrap();
+		let mut args_config = empty_args_config();
+		args_config.config_file =
+			Some(storage_path.join(config_file_name).to_string_lossy().to_string());
+		args_config.force_wallet_full_scan = true;
 
-				[esplora]
-				server_url = "https://mempool.space/api"
-				"#,
-			),
-		] {
-			let storage_path = std::env::temp_dir();
-			let chain_config = format!("{}{}", chain_config, lsps2_service_config_for_feature());
-			fs::write(storage_path.join(config_file_name), chain_config).unwrap();
-			let mut args_config = empty_args_config();
-			args_config.config_file =
-				Some(storage_path.join(config_file_name).to_string_lossy().to_string());
-			args_config.force_wallet_full_scan = true;
+		let config = load_config(&args_config).unwrap();
+		let ChainSource::Esplora { force_wallet_full_scan, .. } = config.chain_source else {
+			panic!("unexpected chain source");
+		};
 
-			let config = load_config(&args_config).unwrap();
-			let force_wallet_full_scan = match config.chain_source {
-				ChainSource::Electrum { force_wallet_full_scan, .. }
-				| ChainSource::Esplora { force_wallet_full_scan, .. } => force_wallet_full_scan,
-				ChainSource::Rpc { .. } => {
-					panic!("unexpected chain source")
-				},
-			};
-
-			assert!(force_wallet_full_scan);
-		}
+		assert!(force_wallet_full_scan);
 	}
 
 	#[test]

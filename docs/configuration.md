@@ -97,6 +97,25 @@ storing individual forwards. Values are case-insensitive.
 The same setting is available as `--node-forwarded-payment-tracking-mode` or
 `LDK_SERVER_NODE_FORWARDED_PAYMENT_TRACKING_MODE`.
 
+Set `payment_retry_timeout_secs` to keep retrying a failed outbound payment over other routes
+until that many seconds have passed, or `payment_retry_attempts` to retry at most that many
+times. Only one of the two can be set. The default, matching LDK Node, is a timeout of 10
+seconds. The same settings are available as `--node-payment-retry-timeout-secs` or
+`LDK_SERVER_NODE_PAYMENT_RETRY_TIMEOUT_SECS`, and `--node-payment-retry-attempts` or
+`LDK_SERVER_NODE_PAYMENT_RETRY_ATTEMPTS`. Setting either of them replaces the strategy from the
+configuration file, whichever of the two options it uses. Likewise, either flag replaces a
+strategy set through the environment variables.
+
+Set `disable_lightning_connections = true` to disable all Lightning peer-to-peer connections:
+the node neither listens for nor reconnects to peers, and explicit connection attempts fail.
+Chain synchronization and the gRPC API are unaffected. The default is `false`. The same setting
+is available as `--node-disable-lightning-connections` or
+`LDK_SERVER_NODE_DISABLE_LIGHTNING_CONNECTIONS`.
+
+When enabling it, clear `listening_addresses`, `announcement_addresses`, and `alias`: the node
+cannot announce itself without listening for peers, so it fails to start while any of them is
+set. Note that the sample configuration sets an `alias`.
+
 ### `[probing]`
 
 Enables LDK Node's background probing service to train the payment scorer with current
@@ -118,9 +137,10 @@ The section accepts these fields:
 | `top_node_count` | Required for `"high_degree"`. No default. Start with `100`. | Sets the number of highly connected public nodes in the destination set. The strategy cycles through this set. The value must be greater than `0`. |
 | `max_hops` | Required for `"random_walk"`. No default. Start with `5`. | Sets the maximum number of hops in a random path. The value must be at least `2`. LDK Node changes values greater than `19` to `19`. |
 | `interval_secs` | Optional. The default is `10`. | Sets the number of seconds between probe attempts. LDK Node changes `0` to its minimum interval of 100 milliseconds. |
-| `max_locked_msat` | Optional. The default is `100000000` (100,000 satoshis). | Limits the total amount and pending fees of in-flight probes. The service skips a probe that exceeds the remaining limit. Built-in probes use 1,000,000 through 10,000,000 millisatoshis before routing fees. |
+| `max_locked_msat` | Optional. The default is `100000000` (100,000 satoshis). | Limits the total amount and pending fees of in-flight probes. The service skips a probe whose amount and routing fees exceed the remaining limit. By default, built-in probes use 1,000,000 through 10,000,000 millisatoshis before routing fees; see `min_amount_msat` and `max_amount_msat`. |
 | `diversity_penalty_msat` | Optional. The default is `0`. | Adds a virtual routing cost to recently probed channels. The service does not pay this amount. The cost decreases to zero over 24 hours and encourages different paths. This field only affects `"high_degree"`. |
 | `cooldown_secs` | Optional. The default is `3600`. | Sets the time before `"high_degree"` can select the same destination again. The strategy starts a new cycle immediately after it probes all destinations. |
+| `min_amount_msat`, `max_amount_msat` | Optional, but must be set together. The defaults are `1000000` and `10000000`. | Set the bounds each built-in probe's amount is uniformly drawn from, before routing fees. Larger amounts teach the scorer about liquidity for larger payments but lock more liquidity per probe, so size `max_locked_msat` accordingly. The minimum must not exceed the maximum. |
 
 ```toml
 [probing]
@@ -207,15 +227,35 @@ You must configure **exactly one** of the following sections:
   Required for production deployments. Optionally set `rest_address` to source
   block/header/tx data from Bitcoin Core's REST interface instead of RPC; RPC is still used
   for calls REST doesn't support (e.g. transaction broadcast). `rest_address` is normally
-  the same host:port as `rpc_address`.
-- **`[electrum]`** - Electrum server. Lighter weight, but relies on a trusted third-party
-  server for chain data.
+  the same host:port as `rpc_address`. The server only starts once it has fetched the current
+  chain tip, so Bitcoin Core must be reachable at every startup.
 - **`[esplora]`** - Esplora HTTP API. Convenient for quick testing with a public block
   explorer (e.g., mempool.space), but not recommended for production use.
 
-> **Warning:** When using Electrum or Esplora, LDK cannot verify Lightning gossip messages
+> **Warning:** When using Esplora, LDK cannot verify Lightning gossip messages
 > against the blockchain. This means a malicious peer could flood your node with fake channel
 > announcements, consuming memory and disk. If your node is publicly reachable, use bitcoind.
+
+### `[liquidity]`
+
+Set `lsps2_max_total_lsp_fee_limit_msat` to the maximum total fee, in millisatoshis, that an
+LSPS2 liquidity provider may deduct for opening a just-in-time channel. The limit applies to
+all configured LSPS2 liquidity sources, in addition to the fee negotiated for a payment, and to
+both BOLT11 and BOLT12 payments received via JIT channels. If unset, a payment whose amount is
+chosen by the payer is limited by the negotiated offer alone: the greater of the offer's minimum
+opening fee and its proportional fee on the amount paid, rounded up. For small payments, the
+minimum opening fee exceeds the proportional fee.
+
+When the amount is known, an LSP's offer is only used if its total fee is within the limit; the
+fee can never exceed the payment amount either way. For a variable-amount BOLT11 invoice, the
+fee an LSP may deduct is limited by the offer as described above and additionally by this
+option. An outstanding invoice keeps the limit that was in effect when it was issued, so changing
+this option only affects invoices created afterwards.
+
+```toml
+[liquidity]
+lsps2_max_total_lsp_fee_limit_msat = 5000000
+```
 
 ### `[[liquidity.lsps_client]]`
 
@@ -225,14 +265,21 @@ to register several LSPs. Each LSP's supported protocols are discovered on start
 currently supports LSPS2 only, so an LSP that does not advertise it is registered but unused.
 
 When at least one LSPS2-capable LSP is configured, the `Bolt11ReceiveViaJitChannel`, 
-`Bolt11ReceiveVariableAmountViaJitChannel`, `Bolt11ReceiveViaJitChannelForHash` and `Bolt11ReceiveVariableAmountViaJitChannelForHash` RPCs become available, and the cheapest fee offer
-across all LSPS2-capable LSPs is selected per invoice.
+`Bolt11ReceiveVariableAmountViaJitChannel`, `Bolt11ReceiveViaJitChannelForHash` and `Bolt11ReceiveVariableAmountViaJitChannelForHash` RPCs become available. An invoice
+uses a JIT channel lease negotiated ahead of time if a suitable one is on hand. Otherwise, the
+cheapest offer across all LSPS2-capable LSPs is selected: by total fee when the amount is known,
+and by proportional fee rate for a variable-amount BOLT11 invoice. BOLT12 offers are then also received
+through a JIT channel when existing inbound liquidity is insufficient, with the LSP's opening
+fee deducted from the amount received.
 
 Requires each LSP's public key and address. Some LSPs also require an authentication token.
 `trust_peer_0conf` is required and controls whether 0-confirmation channels from that LSP are
 accepted. Setting it to `true` is generally necessary for JIT channels to be usable before
 the funding transaction confirms. Each entry must name a distinct `node_pubkey` as duplicates
 are rejected at startup.
+
+On a 0-confirmation channel, a splice the counterparty contributes funds to requires six
+confirmations before it locks, unless that counterparty is an LSP with `trust_peer_0conf = true`.
 
 ### `[liquidity.lsps2_service]`
 
@@ -242,6 +289,9 @@ are rejected at startup.
 Configures the node to act as an LSPS2 liquidity service provider, opening JIT channels on
 behalf of clients. This involves setting fee parameters (opening fee, minimum fee, overprovisioning
 ratio), channel lifetime guarantees, payment size limits, and the trust model.
+
+A JIT channel open fails if the client's `to_self_delay` exceeds `max_client_to_self_delay`.
+LDK-based clients use 144 blocks by default, so a lower value prevents JIT opens to them.
 
 The `client_trusts_lsp` flag controls when the funding transaction is broadcast: when enabled,
 the LSP delays broadcasting until the client has claimed enough HTLC parts to cover the
@@ -255,7 +305,7 @@ Basic Auth. See [Operations](operations.md) for scrape configuration.
 ### `[tor]`
 
 SOCKS proxy address for outbound Tor connections. **Only connections to OnionV3 peers** are
-routed through the proxy, other connections (IPv4 peers, Electrum servers, Esplora endpoints)
+routed through the proxy, other connections (IPv4 peers, Esplora endpoints)
 are not proxied. This does not set up inbound connections, to make your node reachable as a
 hidden service, you need to configure Tor separately. See the [Tor guide](tor.md) for the
 full setup.

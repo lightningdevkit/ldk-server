@@ -263,6 +263,13 @@ pub struct Bolt11ReceiveForHashRequest {
 	/// Use a new payment hash for each invoice. Reuse is unsafe and can cause loss of funds.
 	#[prost(string, tag = "4")]
 	pub payment_hash: ::prost::alloc::string::String,
+	/// The minimum number of blocks the payment's final HTLC must leave until it expires, giving
+	/// that much more time to obtain the preimage. The invoice requests three blocks more than
+	/// this value, and an HTLC arriving with fewer blocks left is failed back without a
+	/// `PaymentClaimable` event. Must fit in 16 bits and requires `amount_msat` to be set.
+	/// If unset, LDK Node's default is used.
+	#[prost(uint32, optional, tag = "5")]
+	pub min_final_cltv_expiry_delta: ::core::option::Option<u32>,
 }
 /// The response for the `Bolt11ReceiveForHash` RPC. On failure, a gRPC error status is returned.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -278,6 +285,8 @@ pub struct Bolt11ReceiveForHashResponse {
 	pub invoice: ::prost::alloc::string::String,
 }
 /// Manually claim a payment for a given payment ID with the corresponding preimage.
+/// Calling this approves claiming the payment reported by the `PaymentClaimable` event. Validate
+/// the event's `claimable_amount_msat` against the expected amount before claiming.
 /// This should be used to claim payments created via `Bolt11ReceiveForHash`, `Bolt11ReceiveViaJitChannelForHash` or `Bolt11ReceiveVariableAmountViaJitChannelForHash`.
 /// See more: <https://docs.rs/ldk-node/latest/ldk_node/payment/struct.Bolt11Payment.html#method.claim_for_id>
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -289,13 +298,6 @@ pub struct Bolt11ClaimForIdRequest {
 	/// The hex-encoded 32-byte payment ID from `PaymentClaimable`.
 	#[prost(string, tag = "1")]
 	pub payment_id: ::prost::alloc::string::String,
-	/// The claimable amount in millisatoshis from the PaymentClaimable event.
-	/// LDK Node rejects a value below its stored payment amount, less any skimmed fee.
-	/// A larger value passes this check. This is not an exact amount check or a request
-	/// to claim that many millisatoshis. Validate the event's amount before claiming.
-	/// If not provided, skips this amount check.
-	#[prost(uint64, optional, tag = "2")]
-	pub claimable_amount_msat: ::core::option::Option<u64>,
 	/// The hex-encoded 32-byte payment preimage.
 	#[prost(string, tag = "3")]
 	pub preimage: ::prost::alloc::string::String,
@@ -346,9 +348,6 @@ pub struct Bolt11ReceiveViaJitChannelRequest {
 	/// Invoice expiry time in seconds.
 	#[prost(uint32, tag = "3")]
 	pub expiry_secs: u32,
-	/// Optional upper bound for the total fee an LSP may deduct when opening the JIT channel.
-	#[prost(uint64, optional, tag = "4")]
-	pub max_total_lsp_fee_limit_msat: ::core::option::Option<u64>,
 }
 /// The response for the `Bolt11ReceiveViaJitChannel` RPC. On failure, a gRPC error status is returned.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -377,10 +376,6 @@ pub struct Bolt11ReceiveVariableAmountViaJitChannelRequest {
 	/// Invoice expiry time in seconds.
 	#[prost(uint32, tag = "2")]
 	pub expiry_secs: u32,
-	/// Optional upper bound for the proportional fee, in parts-per-million millisatoshis, that an
-	/// LSP may deduct when opening the JIT channel.
-	#[prost(uint64, optional, tag = "3")]
-	pub max_proportional_lsp_fee_limit_ppm_msat: ::core::option::Option<u64>,
 }
 /// The response for the `Bolt11ReceiveVariableAmountViaJitChannel` RPC. On failure, a gRPC error status is returned.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -415,9 +410,6 @@ pub struct Bolt11ReceiveViaJitChannelForHashRequest {
 	/// Invoice expiry time in seconds.
 	#[prost(uint32, tag = "3")]
 	pub expiry_secs: u32,
-	/// Optional upper bound for the total fee an LSP may deduct when opening the JIT channel.
-	#[prost(uint64, optional, tag = "4")]
-	pub max_total_lsp_fee_limit_msat: ::core::option::Option<u64>,
 	/// The hex-encoded 32-byte payment hash to use for the invoice.
 	/// Use a new payment hash for each invoice. Reuse is unsafe and can cause loss of funds.
 	#[prost(string, tag = "5")]
@@ -453,10 +445,6 @@ pub struct Bolt11ReceiveVariableAmountViaJitChannelForHashRequest {
 	/// Invoice expiry time in seconds.
 	#[prost(uint32, tag = "2")]
 	pub expiry_secs: u32,
-	/// Optional upper bound for the proportional fee, in parts-per-million millisatoshis, that an
-	/// LSP may deduct when opening the JIT channel.
-	#[prost(uint64, optional, tag = "3")]
-	pub max_proportional_lsp_fee_limit_ppm_msat: ::core::option::Option<u64>,
 	/// The hex-encoded 32-byte payment hash to use for the invoice.
 	/// Use a new payment hash for each invoice. Reuse is unsafe and can cause loss of funds.
 	#[prost(string, tag = "4")]
@@ -797,7 +785,7 @@ pub struct SpontaneousSendProbesRequest {
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct SpontaneousSendProbesResponse {}
-/// Selects all available on-chain funds.
+/// Selects all available funds.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[cfg_attr(feature = "serde", serde(default))]
@@ -831,6 +819,11 @@ pub struct OpenChannelRequest {
 	/// Allow the counterparty to spend all its channel balance. This cannot be set together with `announce_channel`.
 	#[prost(bool, tag = "7")]
 	pub disable_counterparty_reserve: bool,
+	/// The fee rate in satoshis per virtual byte to use for the funding transaction. With
+	/// `all_funds`, it also determines the rate at which the maximum channel amount is computed.
+	/// If unset, a fee rate estimate from the configured chain source is used.
+	#[prost(uint64, optional, tag = "9")]
+	pub fee_rate_sat_per_vb: ::core::option::Option<u64>,
 	/// Required. The funds to commit to the channel.
 	#[prost(oneof = "open_channel_request::Amount", tags = "3, 8")]
 	pub amount: ::core::option::Option<open_channel_request::Amount>,
@@ -876,6 +869,12 @@ pub struct SpliceInRequest {
 	/// The hex-encoded public key of the channel's counterparty node.
 	#[prost(string, tag = "2")]
 	pub counterparty_node_id: ::prost::alloc::string::String,
+	/// The minimum fee rate in satoshis per virtual byte for our contribution to the splice
+	/// transaction. We may pay up to 1.5 times this rate when replacing a pending splice or when
+	/// the counterparty splices concurrently. If unset, a fee rate estimate from the configured
+	/// chain source is used.
+	#[prost(uint64, optional, tag = "5")]
+	pub min_fee_rate_sat_per_vb: ::core::option::Option<u64>,
 	/// Required. The funds to splice into the channel.
 	#[prost(oneof = "splice_in_request::Amount", tags = "3, 4")]
 	pub amount: ::core::option::Option<splice_in_request::Amount>,
@@ -903,8 +902,9 @@ pub mod splice_in_request {
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct SpliceInResponse {}
-/// Decreases the channel balance by the given amount.
+/// Decreases the channel balance by the given amount, or by the maximum available amount.
 /// See more: <https://docs.rs/ldk-node/latest/ldk_node/struct.Node.html#method.splice_out>
+/// and <https://docs.rs/ldk-node/latest/ldk_node/struct.Node.html#method.splice_out_max>
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[cfg_attr(feature = "serde", serde(default))]
@@ -922,9 +922,34 @@ pub struct SpliceOutRequest {
 	/// If not set, an address from the node's on-chain wallet will be used.
 	#[prost(string, optional, tag = "3")]
 	pub address: ::core::option::Option<::prost::alloc::string::String>,
-	/// The amount of sats to splice out of the channel.
-	#[prost(uint64, tag = "4")]
-	pub splice_amount_sats: u64,
+	/// The minimum fee rate in satoshis per virtual byte for our contribution to the splice
+	/// transaction. We may pay up to 1.5 times this rate when replacing a pending splice or when
+	/// the counterparty splices concurrently. If unset, a fee rate estimate from the configured
+	/// chain source is used.
+	#[prost(uint64, optional, tag = "6")]
+	pub min_fee_rate_sat_per_vb: ::core::option::Option<u64>,
+	/// Required. The funds to splice out of the channel.
+	#[prost(oneof = "splice_out_request::Amount", tags = "4, 5")]
+	pub amount: ::core::option::Option<splice_out_request::Amount>,
+}
+/// Nested message and enum types in `SpliceOutRequest`.
+pub mod splice_out_request {
+	/// Required. The funds to splice out of the channel.
+	#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+	#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+	#[allow(clippy::derive_partial_eq_without_eq)]
+	#[derive(Clone, PartialEq, ::prost::Oneof)]
+	pub enum Amount {
+		/// Splice out the given amount of satoshis. This is the destination output value, so the
+		/// amount plus fees must fit within the channel's `next_splice_out_maximum_sat`.
+		#[prost(uint64, tag = "4")]
+		SpliceAmountSats(u64),
+		/// Splice out the maximum available channel balance, i.e., the channel's
+		/// `next_splice_out_maximum_sat` minus splice transaction fees. The channel stays open and
+		/// retains its required reserve.
+		#[prost(message, tag = "5")]
+		AllFunds(super::AllFunds),
+	}
 }
 /// The response for the `SpliceOut` RPC. On failure, a gRPC error status is returned.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -939,7 +964,12 @@ pub struct SpliceOutResponse {
 }
 /// Replace a pending splice transaction with a higher-fee transaction.
 /// This does not support general channel-opening fee bumping.
-/// LDK Node selects the fee rate; callers cannot set it.
+///
+/// The splice's amount and destination are preserved. A splice-out's output is never reduced to
+/// pay the higher fee: if the channel balance cannot cover it, the on-chain wallet may fund the
+/// entire output and fee instead, leaving the channel balance unwithdrawn. The bump fails if it
+/// would spend part of the anchor reserve. Bumping a splice-in of all funds can change the
+/// amount added to the channel.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[cfg_attr(feature = "serde", serde(default))]
@@ -952,6 +982,11 @@ pub struct BumpChannelFundingFeeRequest {
 	/// The hex-encoded public key of the channel's peer.
 	#[prost(string, tag = "2")]
 	pub counterparty_node_id: ::prost::alloc::string::String,
+	/// The minimum fee rate in satoshis per virtual byte for the replacement transaction. It is
+	/// raised to the minimum RBF fee rate when required. If unset, a fee rate estimate from the
+	/// configured chain source is used.
+	#[prost(uint64, optional, tag = "3")]
+	pub min_fee_rate_sat_per_vb: ::core::option::Option<u64>,
 }
 /// The pending splice fee bump was initiated. Confirmation is asynchronous.
 /// On failure, a gRPC error status is returned, including when no splice is pending.
@@ -1370,6 +1405,9 @@ pub struct GetBalancesResponse {
 	/// The currently spendable balance of our on-chain wallet.
 	///
 	/// This includes any sufficiently confirmed funds, minus `total_anchor_channels_reserve_sats`.
+	/// Wallet outputs selected as inputs of a channel funding or splice transaction that has yet
+	/// to confirm are excluded, but remain part of `total_onchain_balance_sats` until a wallet
+	/// sync sees that transaction.
 	#[prost(uint64, tag = "2")]
 	pub spendable_onchain_balance_sats: u64,
 	/// The share of our total balance that we retain as an emergency reserve to (hopefully) be

@@ -248,19 +248,40 @@ a channel just-in-time when the invoice is paid.
 
 | RPC                     | Description                                                            |
 | ----------------------- | ---------------------------------------------------------------------- |
-| `OpenChannel`           | Open a new outbound channel (with optional push amount and fee config) |
+| `OpenChannel`           | Open a new outbound channel (with optional push amount, funding fee rate, and fee config) |
 | `CloseChannel`          | Cooperatively close a channel                                          |
 | `ForceCloseChannel`     | Force-close a channel unilaterally                                     |
 | `SpliceIn`              | Add on-chain funds to an existing channel                              |
-| `SpliceOut`             | Remove funds from a channel back on-chain                              |
+| `SpliceOut`             | Remove a given amount, or the maximum available, from a channel back on-chain |
 | `BumpChannelFundingFee` | Raise the fee of a pending splice transaction                          |
 | `UpdateChannelConfig`   | Update forwarding fees and CLTV expiry delta                           |
-| `ListChannels`          | List all channels with balances and configuration                      |
+| `ListChannels`          | List all channels with balances, configuration, and pending HTLCs      |
+
+`SpliceOut` with `all_funds` withdraws the channel's `next_splice_out_maximum_sat`, as reported by
+`ListChannels`, less the splice transaction fee. The channel stays open and keeps its reserve.
+
+A successful `SpliceIn`, `SpliceOut`, or `BumpChannelFundingFee` response only means the request
+was accepted; a request rejected right away returns an error and emits no event. Subscribe to
+[channel events](#event-streaming) before calling them, as a negotiation that fails later is only
+reported through `SpliceNegotiationFailed`. That event carries the failure reason and the
+parameters of the splice when they are known, so that it can be retried.
+
+`OpenChannel` accepts an optional `fee_rate_sat_per_vb` for the funding transaction. `SpliceIn`,
+`SpliceOut`, and `BumpChannelFundingFee` accept an optional `min_fee_rate_sat_per_vb` for this
+node's contribution to the splice transaction; up to 1.5 times that rate may be paid when a
+pending splice is replaced or the counterparty splices concurrently. Without them, a fee rate
+estimate from the chain source is used.
 
 > [!NOTE]
-> `BumpChannelFundingFee` supports pending splices only. It preserves the splice amount and
-> destination, and LDK Node selects the fee rate. General channel-opening fee bumps and
-> caller-selected splice fee rates are not supported.
+> `BumpChannelFundingFee` supports pending splices only. General channel-opening fee bumps are
+> not supported.
+
+A fee bump preserves the splice's amount and destination. For a splice-out, including one of
+`all_funds`, the withdrawal output is never reduced to pay the higher fee: if the channel balance
+cannot cover it, the on-chain wallet may fund the entire output and fee instead, leaving the
+channel balance unwithdrawn. The bump fails if it would spend part of the anchor reserve. A
+`SpliceIn` of `all_funds` has no amount to preserve, so bumping it can change how much is added
+to the channel.
 
 Call it on the node that contributed to the splice, using the channel's `user_channel_id` and
 `counterparty_node_id`. A channel with no pending splice returns an error. An empty response means
@@ -417,19 +438,20 @@ Hodl invoices allow you to inspect and conditionally accept incoming payments:
    replayed.
 2. **Create the invoice:** Generate a new payment hash. Call `Bolt11ReceiveForHash`, `Bolt11ReceiveViaJitChannelForHash` or `Bolt11ReceiveVariableAmountViaJitChannelForHash` with this hash.
    Never reuse a payment hash. Reuse is unsafe and can cause loss of funds.
+   For fixed-amount `Bolt11ReceiveForHash` invoices, set `min_final_cltv_expiry_delta` to require
+   more blocks until the held HTLC expires, giving you more time to obtain the preimage.
 3. **Handle each payment:** Save the payment ID from each `PaymentClaimable` event. A payer can pay
    the same invoice more than once. Each payment has a separate event and payment ID.
 4. **Decide before `claim_deadline`:**
     - **Accept an expected payment:** Check the event's `claimable_amount_msat` against the amount
-      you expect. Call `Bolt11ClaimForId` with its payment ID, preimage, and the event's claimable
-      amount.
+      you expect. For an invoice received via a JIT channel, this amount is net of the fee the
+      LSP withheld for opening the channel, so compare it against what you expect to receive
+      after that fee. Call `Bolt11ClaimForId` with its payment ID and preimage.
     - **Reject an unexpected payment:** Call `Bolt11FailForId` with its payment ID. Reject duplicate
       and late payments instead of ignoring or claiming them.
 
-The claim request's optional amount is passed to LDK Node for a lower-bound check against its
-stored payment amount, less any skimmed fee. It is not an exact amount check or a request to claim
-that many millisatoshis. A larger supplied amount passes this check; omitting it skips the check.
-Always validate the event's amount before you claim the payment.
+Calling `Bolt11ClaimForId` approves claiming the payment reported by the event. The server does not
+check the amount for you, so always validate the event's amount before you claim the payment.
 
 The payment is held in a pending state until you claim it, fail it, or its `claim_deadline` is
 reached. `PaymentClaimable` notifications are best-effort and are not replayed. If you miss the

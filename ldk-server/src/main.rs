@@ -21,17 +21,16 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::prelude::BASE64_STANDARD;
 use base64::Engine;
-use clap::Parser;
 use hex::DisplayHex;
 use hyper::server::conn::http2;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use ldk_node::bitcoin::Network;
-use ldk_node::config::{Config, ElectrumSyncConfig, EsploraSyncConfig};
+use ldk_node::config::{Config, EsploraSyncConfig};
 use ldk_node::lightning::events::{ClosureReason, PaymentFailureReason};
 use ldk_node::lightning::ln::channelmanager::PaymentId;
 use ldk_node::lightning::ln::types::ChannelId;
 use ldk_node::lightning::util::ser::Writeable;
-use ldk_node::{Builder, CustomTlvRecord, Event, Node};
+use ldk_node::{Builder, CustomTlvRecord, Event, Node, SpliceFailureReason, SpliceParameters};
 use ldk_server_grpc::events;
 use ldk_server_grpc::events::{event_envelope, EventEnvelope};
 use ldk_server_grpc::types::{HtlcLocator, Payment};
@@ -83,7 +82,7 @@ pub fn get_default_data_dir() -> Option<PathBuf> {
 }
 
 fn main() {
-	let args_config = ArgsConfig::parse();
+	let args_config = ArgsConfig::parse_args();
 
 	let mut ldk_node_config = Config::default();
 	let config_file = match load_config(&args_config) {
@@ -170,6 +169,12 @@ fn main() {
 	// The server exposes receive-for-hash APIs, so unknown inbound BOLT11 HTLCs
 	// must emit PaymentClaimable instead of being failed back.
 	ldk_node_config.manually_handle_unknown_bolt11_payments = true;
+	ldk_node_config.disable_lightning_connections = config_file.disable_lightning_connections;
+	ldk_node_config.lsps2_max_total_lsp_fee_limit_msat =
+		config_file.lsps2_max_total_lsp_fee_limit_msat;
+	if let Some(payment_retry_strategy) = config_file.payment_retry_strategy {
+		ldk_node_config.payment_retry_strategy = payment_retry_strategy;
+	}
 
 	let mut builder = Builder::from_config(ldk_node_config);
 	builder.set_log_facade_logger();
@@ -211,13 +216,6 @@ fn main() {
 					wallet_rescan_from_height,
 				);
 			},
-		},
-		ChainSource::Electrum { server_url, force_wallet_full_scan } => {
-			let sync_config = force_wallet_full_scan.then(|| ElectrumSyncConfig {
-				force_wallet_full_scan: true,
-				..ElectrumSyncConfig::default()
-			});
-			builder.set_chain_source_electrum(server_url, sync_config);
 		},
 		ChainSource::Esplora { server_url, force_wallet_full_scan } => {
 			let sync_config = force_wallet_full_scan.then(|| EsploraSyncConfig {
@@ -705,11 +703,16 @@ fn main() {
 							channel_id,
 							user_channel_id,
 							counterparty_node_id,
+							reason,
+							parameters,
 						} => {
 							info!(
-								"SPLICE_NEGOTIATION_FAILED: {} from counterparty {}",
-								channel_id, counterparty_node_id
+								"SPLICE_NEGOTIATION_FAILED: {} from counterparty {}, reason: {:?}",
+								channel_id, counterparty_node_id, reason
 							);
+
+							let (reason, reason_message) =
+								splice_failure_reason_to_proto(reason);
 
 							send_channel_state_event(
 								event_envelope::Event::SpliceNegotiationFailed(
@@ -717,6 +720,9 @@ fn main() {
 										channel_id: channel_id.0.to_lower_hex_string(),
 										user_channel_id: user_channel_id.0.to_string(),
 										counterparty_node_id: counterparty_node_id.to_string(),
+										reason: reason.map(|reason| reason as i32),
+										reason_message,
+										parameters: parameters.map(splice_parameters_to_proto),
 									},
 								),
 								&event_sender,
@@ -964,6 +970,51 @@ fn send_payment_event(
 	}
 	if let Err(e) = event_node.event_handled() {
 		error!("Failed to mark event as handled: {e}");
+	}
+}
+
+fn splice_failure_reason_to_proto(
+	reason: Option<SpliceFailureReason>,
+) -> (Option<events::SpliceFailureReason>, Option<String>) {
+	use events::SpliceFailureReason as ProtoReason;
+
+	let Some(reason) = reason else {
+		return (None, None);
+	};
+	let (reason, message) = match reason {
+		SpliceFailureReason::Unknown => (ProtoReason::Unknown, None),
+		SpliceFailureReason::PeerDisconnected => (ProtoReason::PeerDisconnected, None),
+		SpliceFailureReason::CounterpartyAborted { msg } => {
+			(ProtoReason::CounterpartyAborted, Some(msg.to_string()))
+		},
+		SpliceFailureReason::NegotiationError { msg } => (ProtoReason::NegotiationError, Some(msg)),
+		SpliceFailureReason::ContributionInvalid => (ProtoReason::ContributionInvalid, None),
+		SpliceFailureReason::LocallyCanceled => (ProtoReason::LocallyCanceled, None),
+		SpliceFailureReason::ChannelClosing => (ProtoReason::ChannelClosing, None),
+		SpliceFailureReason::FeeRateTooLow => (ProtoReason::FeeRateTooLow, None),
+		SpliceFailureReason::CannotInitiateRbf => (ProtoReason::CannotInitiateRbf, None),
+	};
+	(Some(reason), message)
+}
+
+fn splice_parameters_to_proto(
+	parameters: SpliceParameters,
+) -> events::splice_negotiation_failed::Parameters {
+	use events::splice_negotiation_failed::Parameters;
+
+	match parameters {
+		SpliceParameters::In { amount_sats } => {
+			Parameters::SpliceIn(events::SpliceInParameters { amount_sats })
+		},
+		SpliceParameters::Out { outputs } => Parameters::SpliceOut(events::SpliceOutParameters {
+			outputs: outputs
+				.into_iter()
+				.map(|output| events::SpliceOutput {
+					amount_sats: output.amount_sats,
+					script_pubkey: output.script_pubkey.to_hex_string(),
+				})
+				.collect(),
+		}),
 	}
 }
 

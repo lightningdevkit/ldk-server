@@ -401,7 +401,7 @@ pub async fn handle_splice_in(client: &LdkServerClient, args: Value) -> Result<V
 }
 
 pub async fn handle_splice_out(client: &LdkServerClient, args: Value) -> Result<Value, McpError> {
-	let request: SpliceOutRequest = parse_request(args)?;
+	let request: SpliceOutRequest = parse_request_with_amount(args, "splice_amount_sats")?;
 	let response = client.splice_out(request).await.map_err(McpError::from)?;
 	serialize_response(response)
 }
@@ -621,8 +621,8 @@ pub async fn handle_graph_get_node(
 #[cfg(test)]
 mod tests {
 	use ldk_server_client::ldk_server_grpc::api::{
-		onchain_send_request, open_channel_request, splice_in_request, CreateMacaroonRequest,
-		RevokeMacaroonRequest,
+		onchain_send_request, open_channel_request, splice_in_request, splice_out_request,
+		CreateMacaroonRequest, RevokeMacaroonRequest,
 	};
 
 	use super::*;
@@ -671,6 +671,45 @@ mod tests {
 		let request: BumpChannelFundingFeeRequest = parse_request(args).unwrap();
 		assert_eq!(request.user_channel_id, u128::MAX.to_string());
 		assert_eq!(request.counterparty_node_id, "peer");
+		assert_eq!(request.min_fee_rate_sat_per_vb, None);
+
+		let args = json!({
+			"user_channel_id": "42",
+			"counterparty_node_id": "peer",
+			"min_fee_rate_sat_per_vb": 12
+		});
+		let request: BumpChannelFundingFeeRequest = parse_request(args).unwrap();
+		assert_eq!(request.min_fee_rate_sat_per_vb, Some(12));
+	}
+
+	#[test]
+	fn splice_out_argument_mapping() {
+		let request: SpliceOutRequest = parse_request_with_amount(
+			json!({
+				"user_channel_id": "42",
+				"counterparty_node_id": NODE_PUBKEY,
+				"splice_amount_sats": "all",
+				"min_fee_rate_sat_per_vb": 3
+			}),
+			"splice_amount_sats",
+		)
+		.unwrap();
+		assert!(matches!(request.amount, Some(splice_out_request::Amount::AllFunds(_))));
+		assert_eq!(request.min_fee_rate_sat_per_vb, Some(3));
+
+		let request: SpliceOutRequest = parse_request_with_amount(
+			json!({
+				"user_channel_id": "42",
+				"counterparty_node_id": NODE_PUBKEY,
+				"splice_amount_sats": 50_000
+			}),
+			"splice_amount_sats",
+		)
+		.unwrap();
+		assert!(matches!(
+			request.amount,
+			Some(splice_out_request::Amount::SpliceAmountSats(50_000))
+		));
 	}
 
 	#[test]

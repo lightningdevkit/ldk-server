@@ -13,8 +13,9 @@ use std::str::FromStr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use e2e_tests::{
-	assert_replacement, close_channel, find_available_port, list_payments, mine_and_sync,
-	payment_for_tx, run_cli, run_cli_output, run_cli_raw, run_cli_with_config, send_bolt11_payment,
+	assert_replacement, close_channel, find_available_port, list_payments,
+	mempool_fee_rate_sat_per_vb, mempool_fee_sats_and_vsize, mine_and_sync, payment_for_tx,
+	run_cli, run_cli_output, run_cli_raw, run_cli_with_config, send_bolt11_payment,
 	setup_funded_channel, splice_txid, wait_for_channels, wait_for_event, wait_for_gossip,
 	wait_for_onchain_balance, wait_for_settled_balance, wait_for_transaction,
 	wait_for_usable_channel, wait_for_wallet_sync, LdkServerConfig, LdkServerHandle, TestBitcoind,
@@ -724,6 +725,56 @@ async fn test_cli_open_channel_with_wait() {
 }
 
 #[tokio::test]
+async fn test_cli_open_channel_with_fee_rate() {
+	let bitcoind = TestBitcoind::new();
+	let server_a = LdkServerHandle::start(&bitcoind).await;
+	let server_b = LdkServerHandle::start(&bitcoind).await;
+
+	let addr_a = server_a.client().onchain_receive(OnchainReceiveRequest {}).await.unwrap().address;
+	let addr_b = server_b.client().onchain_receive(OnchainReceiveRequest {}).await.unwrap().address;
+	bitcoind.fund_address(&addr_a, 1.0);
+	bitcoind.fund_address(&addr_b, 0.1);
+	mine_and_sync(&bitcoind, &[&server_a, &server_b], 6).await;
+	wait_for_onchain_balance(server_a.client(), Duration::from_secs(30)).await;
+	wait_for_onchain_balance(server_b.client(), Duration::from_secs(30)).await;
+
+	let addr = format!("127.0.0.1:{}", server_b.p2p_port);
+	let output = run_cli(
+		&server_a,
+		&[
+			"open-channel",
+			server_b.node_id(),
+			&addr,
+			"100000sat",
+			"--fee-rate-sat-per-vb",
+			"25",
+			"--wait",
+			"--wait-timeout",
+			"60",
+		],
+	);
+	let (txid, _) = output["funding_txo"].as_str().unwrap().split_once(':').unwrap();
+	let fee_rate = mempool_fee_rate_sat_per_vb(&bitcoind, txid).await;
+	assert!((24.0..30.0).contains(&fee_rate), "unexpected funding fee rate: {fee_rate}");
+
+	let error = server_a
+		.client()
+		.open_channel(OpenChannelRequest {
+			node_pubkey: server_b.node_id().to_string(),
+			address: addr,
+			amount: Some(open_channel_request::Amount::ChannelAmountSats(100_000)),
+			push_to_counterparty_msat: None,
+			channel_config: None,
+			announce_channel: false,
+			disable_counterparty_reserve: false,
+			fee_rate_sat_per_vb: Some(0),
+		})
+		.await
+		.unwrap_err();
+	assert_eq!(error.error_code, InvalidRequestError);
+}
+
+#[tokio::test]
 async fn test_cli_open_channel_with_wait_rejected() {
 	let bitcoind = TestBitcoind::new();
 	let server_a = LdkServerHandle::start(&bitcoind).await;
@@ -793,6 +844,7 @@ async fn test_subscribe_events_channel_state_lifecycle_pending_ready_closed() {
 			channel_config: None,
 			announce_channel: true,
 			disable_counterparty_reserve: false,
+			fee_rate_sat_per_vb: None,
 		})
 		.await
 		.unwrap();
@@ -1045,6 +1097,7 @@ async fn test_subscribe_events_channel_state_lifecycle_pending_ready_force_close
 			channel_config: None,
 			announce_channel: true,
 			disable_counterparty_reserve: false,
+			fee_rate_sat_per_vb: None,
 		})
 		.await
 		.unwrap();
@@ -1754,6 +1807,47 @@ async fn test_cli_splice_out() {
 }
 
 #[tokio::test]
+async fn test_cli_splice_out_max_with_fee_rate() {
+	let bitcoind = TestBitcoind::new();
+	let server_a = LdkServerHandle::start(&bitcoind).await;
+	let server_b = LdkServerHandle::start(&bitcoind).await;
+	let user_channel_id = setup_funded_channel(&bitcoind, &server_a, &server_b, 100_000).await;
+
+	let channels = run_cli(&server_a, &["list-channels"]);
+	let maximum_sat = channels["channels"][0]["next_splice_out_maximum_sat"].as_u64().unwrap();
+	assert!(maximum_sat > 0 && maximum_sat < 100_000, "unexpected maximum: {maximum_sat}");
+
+	let mut events_a = server_a.client().subscribe_events().await.unwrap();
+	let output = run_cli(
+		&server_a,
+		&[
+			"splice-out",
+			&user_channel_id,
+			server_b.node_id(),
+			"all",
+			"--min-fee-rate-sat-per-vb",
+			"25",
+		],
+	);
+	let address = output["address"].as_str().unwrap();
+
+	let txid = splice_txid(&mut events_a).await;
+	let tx = wait_for_transaction(&bitcoind, &txid).await;
+	let withdrawal = tx["vout"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.find(|output| output["scriptPubKey"]["address"] == address)
+		.expect("splice-out transaction does not pay the returned address");
+	let withdrawn_sat = Amount::from_btc(withdrawal["value"].as_f64().unwrap()).unwrap().to_sat();
+	// The withdrawing node pays the entire splice transaction fee out of the maximum.
+	let (fee_sat, vsize) = mempool_fee_sats_and_vsize(&bitcoind, &txid).await;
+	assert_eq!(withdrawn_sat + fee_sat, maximum_sat);
+	let fee_rate = fee_sat as f64 / vsize as f64;
+	assert!((24.0..40.0).contains(&fee_rate), "unexpected splice fee rate: {fee_rate}");
+}
+
+#[tokio::test]
 async fn test_pending_splice_fee_bump_client_cli() {
 	let bitcoind = TestBitcoind::new();
 	let server = LdkServerHandle::start(&bitcoind).await;
@@ -1762,6 +1856,7 @@ async fn test_pending_splice_fee_bump_client_cli() {
 	let request = BumpChannelFundingFeeRequest {
 		user_channel_id: channel.clone(),
 		counterparty_node_id: peer.node_id().into(),
+		min_fee_rate_sat_per_vb: None,
 	};
 	let error = server.client().bump_channel_funding_fee(request.clone()).await.unwrap_err();
 	assert_eq!(error.error_code, LightningError);
@@ -1804,11 +1899,16 @@ async fn test_pending_splice_fee_bump_client_cli() {
 	let replacement = splice_txid(&mut events).await;
 	assert_ne!(original, replacement);
 	wait_for_transaction(&bitcoind, &replacement).await;
-	let cli = run_cli(&server, &["bump-channel-funding-fee", &channel, peer.node_id()]);
+	let cli = run_cli(
+		&server,
+		&["bump-channel-funding-fee", &channel, peer.node_id(), "--min-fee-rate-sat-per-vb", "40"],
+	);
 	assert_eq!(cli, json!({}));
 	let cli_txid = splice_txid(&mut events).await;
 	assert_ne!(replacement, cli_txid);
 	let replacement_tx = wait_for_transaction(&bitcoind, &cli_txid).await;
+	let fee_rate = mempool_fee_rate_sat_per_vb(&bitcoind, &cli_txid).await;
+	assert!((39.0..65.0).contains(&fee_rate), "unexpected bump fee rate: {fee_rate}");
 	let replacement_output = replacement_tx["vout"]
 		.as_array()
 		.unwrap()
@@ -1852,6 +1952,7 @@ async fn test_pending_splice_fee_bump_invalid_requests() {
 			.bump_channel_funding_fee(BumpChannelFundingFeeRequest {
 				user_channel_id: id.into(),
 				counterparty_node_id: server.node_id().into(),
+				min_fee_rate_sat_per_vb: None,
 			})
 			.await
 			.unwrap_err();
@@ -1863,6 +1964,7 @@ async fn test_pending_splice_fee_bump_invalid_requests() {
 			.bump_channel_funding_fee(BumpChannelFundingFeeRequest {
 				user_channel_id: "1".into(),
 				counterparty_node_id: peer.into(),
+				min_fee_rate_sat_per_vb: None,
 			})
 			.await
 			.unwrap_err();
@@ -1873,6 +1975,7 @@ async fn test_pending_splice_fee_bump_invalid_requests() {
 		.bump_channel_funding_fee(BumpChannelFundingFeeRequest {
 			user_channel_id: u128::MAX.to_string(),
 			counterparty_node_id: server.node_id().into(),
+			min_fee_rate_sat_per_vb: None,
 		})
 		.await
 		.unwrap_err();
@@ -2046,10 +2149,8 @@ async fn forwarded_payment_event_and_history(tracking_mode: &str) {
 	let description = ldk_node::lightning_invoice::Bolt11InvoiceDescription::Direct(
 		ldk_node::lightning_invoice::Description::new("test jit".to_string()).unwrap(),
 	);
-	let jit_invoice = node_c
-		.bolt11_payment()
-		.receive_via_jit_channel(100_000_000, &description, 3600, None)
-		.unwrap();
+	let jit_invoice =
+		node_c.bolt11_payment().receive_via_jit_channel(100_000_000, &description, 3600).unwrap();
 
 	let sent_at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
 	// A pays the JIT invoice (routes through B)
@@ -2230,11 +2331,6 @@ async fn forwarded_payment_event_and_history(tracking_mode: &str) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn test_hodl_invoice_claim() {
-	enum InvalidClaim {
-		WrongPreimage,
-		InsufficientAmount,
-	}
-
 	let bitcoind = TestBitcoind::new();
 	let server_a = LdkServerHandle::start(&bitcoind).await;
 	let server_b = LdkServerHandle::start(&bitcoind).await;
@@ -2244,15 +2340,10 @@ async fn test_hodl_invoice_claim() {
 
 	setup_funded_channel(&bitcoind, &server_a, &server_b, 100_000).await;
 
-	// Test optional amount verification and rejected claim inputs.
-	let test_cases = [
-		([42u8; 32], Some("10000000msat"), None),
-		([44u8; 32], None, None),
-		([45u8; 32], Some("10000000msat"), Some(InvalidClaim::WrongPreimage)),
-		([46u8; 32], Some("10000000msat"), Some(InvalidClaim::InsufficientAmount)),
-	];
+	// Test a plain claim and a claim that follows a rejected wrong preimage.
+	let test_cases = [([42u8; 32], false), ([45u8; 32], true)];
 
-	for (preimage_bytes, amount, invalid_claim) in &test_cases {
+	for (preimage_bytes, try_wrong_preimage) in &test_cases {
 		let preimage_hex = preimage_bytes.to_lower_hex_string();
 		let payment_hash_hex =
 			sha256::Hash::hash(preimage_bytes).to_byte_array().to_lower_hex_string();
@@ -2268,9 +2359,13 @@ async fn test_hodl_invoice_claim() {
 				"hodl test",
 				"-e",
 				"3600",
+				"--min-final-cltv-expiry-delta",
+				"100",
 			],
 		);
 		let invoice = invoice_resp["invoice"].as_str().unwrap();
+		let decoded = run_cli(&server_b, &["decode-invoice", invoice]);
+		assert_eq!(decoded["min_final_cltv_expiry_delta"], 103);
 
 		// Pay the hodl invoice from A
 		run_cli(&server_a, &["bolt11-send", invoice]);
@@ -2284,18 +2379,23 @@ async fn test_hodl_invoice_claim() {
 		assert!(claimable_event.claim_deadline.is_some());
 		assert!(!claimable_event.payment_id.is_empty());
 
-		if let Some(invalid_claim) = invalid_claim {
-			let invalid_preimage = [99u8; 32].to_lower_hex_string();
-			let (attempted_preimage, attempted_amount) = match invalid_claim {
-				InvalidClaim::WrongPreimage => (&invalid_preimage, Some(10_000_000)),
-				InvalidClaim::InsufficientAmount => (&preimage_hex, Some(9_999_999)),
-			};
+		assert_eq!(claimable_event.claimable_amount_msat, 10_000_000);
+
+		let channels = server_b.client().list_channels(ListChannelsRequest {}).await.unwrap();
+		let pending_htlcs = &channels.channels[0].pending_inbound_htlcs;
+		assert!(
+			pending_htlcs
+				.iter()
+				.any(|htlc| htlc.payment_hash == payment_hash_hex && htlc.amount_msat == 10_000_000),
+			"held payment missing from pending inbound HTLCs: {pending_htlcs:?}"
+		);
+
+		if *try_wrong_preimage {
 			let error = server_b
 				.client()
 				.bolt11_claim_for_id(Bolt11ClaimForIdRequest {
 					payment_id: claimable_event.payment_id.clone(),
-					claimable_amount_msat: attempted_amount,
-					preimage: attempted_preimage.clone(),
+					preimage: [99u8; 32].to_lower_hex_string(),
 				})
 				.await
 				.unwrap_err();
@@ -2303,12 +2403,7 @@ async fn test_hodl_invoice_claim() {
 		}
 
 		// Claim the payment on B
-		let mut args: Vec<&str> =
-			vec!["bolt11-claim-for-id", &claimable_event.payment_id, &preimage_hex];
-		if let Some(amt) = amount {
-			args.extend(["-c", amt]);
-		}
-		run_cli(&server_b, &args);
+		run_cli(&server_b, &["bolt11-claim-for-id", &claimable_event.payment_id, &preimage_hex]);
 
 		// Wait for PaymentSuccessful on A after claim (drain other events)
 		let successful =
@@ -2477,15 +2572,26 @@ async fn test_jit_hodl_invoice_claim() {
 	assert!(claimable_event.claim_deadline.is_some());
 	assert!(!claimable_event.payment_id.is_empty());
 
+	// Before claiming, both the event and the pending payment report the amount net of the
+	// LSP's 1% opening fee.
+	assert_eq!(claimable_event.claimable_amount_msat, 99_000_000);
+	let pending = server_c
+		.client()
+		.get_payment_details(GetPaymentDetailsRequest {
+			payment_id: claimable_event.payment_id.clone(),
+		})
+		.await
+		.unwrap()
+		.payment
+		.unwrap();
+	assert_eq!(pending.amount_msat, Some(99_000_000));
+	let Some(payment_kind::Kind::Bolt11(bolt11)) = pending.kind.unwrap().kind else {
+		panic!("expected a BOLT11 payment");
+	};
+	assert_eq!(bolt11.counterparty_skimmed_fee_msat, Some(1_000_000));
+
 	// Claim the payment on C
-	let claimable_amount = format!("{}msat", claimable_event.claimable_amount_msat);
-	let args: Vec<&str> = vec![
-		"bolt11-claim-for-id",
-		&claimable_event.payment_id,
-		&preimage_hex_1,
-		"-c",
-		&claimable_amount,
-	];
+	let args: Vec<&str> = vec!["bolt11-claim-for-id", &claimable_event.payment_id, &preimage_hex_1];
 
 	run_cli(&server_c, &args);
 

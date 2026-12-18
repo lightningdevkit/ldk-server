@@ -17,7 +17,7 @@ use ldk_server_grpc::api::open_channel_request::Amount;
 use ldk_server_grpc::api::{OpenChannelRequest, OpenChannelResponse};
 
 use crate::api::error::{LdkServerError, LdkServerErrorCode};
-use crate::api::{build_channel_config_from_proto, require_amount};
+use crate::api::{build_channel_config_from_proto, parse_fee_rate, require_amount};
 use crate::service::Context;
 
 pub(crate) async fn handle_open_channel(
@@ -29,6 +29,7 @@ pub(crate) async fn handle_open_channel(
 		.map_err(|_| ldk_node::NodeError::InvalidSocketAddress)?;
 
 	let amount = require_amount(request.amount)?;
+	let fee_rate = parse_fee_rate(request.fee_rate_sat_per_vb)?;
 
 	let channel_config = request
 		.channel_config
@@ -41,6 +42,7 @@ pub(crate) async fn handle_open_channel(
 				node_id,
 				address,
 				request.push_to_counterparty_msat,
+				fee_rate,
 				channel_config,
 			)?,
 			(true, false, Amount::ChannelAmountSats(amount_sats)) => {
@@ -49,6 +51,7 @@ pub(crate) async fn handle_open_channel(
 					address,
 					amount_sats,
 					request.push_to_counterparty_msat,
+					fee_rate,
 					channel_config,
 				)?
 			},
@@ -56,6 +59,7 @@ pub(crate) async fn handle_open_channel(
 				node_id,
 				address,
 				request.push_to_counterparty_msat,
+				fee_rate,
 				channel_config,
 			)?,
 			(false, true, Amount::ChannelAmountSats(amount_sats)) => {
@@ -64,6 +68,7 @@ pub(crate) async fn handle_open_channel(
 					address,
 					amount_sats,
 					request.push_to_counterparty_msat,
+					fee_rate,
 					channel_config,
 				)?
 			},
@@ -71,6 +76,7 @@ pub(crate) async fn handle_open_channel(
 				node_id,
 				address,
 				request.push_to_counterparty_msat,
+				fee_rate,
 				channel_config,
 			)?,
 			(false, false, Amount::ChannelAmountSats(amount_sats)) => context.node.open_channel(
@@ -78,6 +84,7 @@ pub(crate) async fn handle_open_channel(
 				address,
 				amount_sats,
 				request.push_to_counterparty_msat,
+				fee_rate,
 				channel_config,
 			)?,
 			(true, true, _) => {

@@ -258,7 +258,8 @@ fn test_tools_list() {
 		splice["inputSchema"]["required"],
 		json!(["user_channel_id", "counterparty_node_id"])
 	);
-	assert_eq!(splice["inputSchema"]["properties"].as_object().unwrap().len(), 2);
+	assert_eq!(splice["inputSchema"]["properties"]["min_fee_rate_sat_per_vb"]["minimum"], 1);
+	assert_eq!(splice["inputSchema"]["properties"].as_object().unwrap().len(), 3);
 
 	for tool in tools {
 		assert!(tool["name"].is_string(), "Tool missing name");

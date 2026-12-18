@@ -256,6 +256,12 @@ pub fn bolt11_receive_for_hash_schema() -> Value {
 			"payment_hash": {
 				"type": "string",
 				"description": "The hex-encoded 32-byte payment hash to use for the invoice"
+			},
+			"min_final_cltv_expiry_delta": {
+				"type": "integer",
+				"minimum": 0,
+				"maximum": 65535,
+				"description": "Minimum number of blocks the final HTLC must leave until it expires, giving that much more time to obtain the preimage. Requires amount_msat"
 			}
 		},
 		"required": ["payment_hash"]
@@ -268,11 +274,7 @@ pub fn bolt11_claim_for_id_schema() -> Value {
 		"properties": {
 			"payment_id": {
 				"type": "string",
-				"description": "The hex-encoded 32-byte payment ID from PaymentClaimable"
-			},
-			"claimable_amount_msat": {
-				"type": "integer",
-				"description": "The amount in millisatoshis that is claimable. If not provided, skips amount verification"
+				"description": "The hex-encoded 32-byte payment ID from PaymentClaimable. Validate the event's claimable_amount_msat before claiming"
 			},
 			"preimage": {
 				"type": "string",
@@ -308,10 +310,6 @@ pub fn bolt11_receive_via_jit_channel_schema() -> Value {
 			"expiry_secs": {
 				"type": "integer",
 				"description": "Invoice expiry time in seconds (defaults to 86400 if omitted or 0)"
-			},
-			"max_total_lsp_fee_limit_msat": {
-				"type": "integer",
-				"description": "Optional upper bound for the total fee an LSP may deduct when opening the JIT channel"
 			}
 		},
 		"required": ["amount_msat"]
@@ -326,10 +324,6 @@ pub fn bolt11_receive_variable_amount_via_jit_channel_schema() -> Value {
 			"expiry_secs": {
 				"type": "integer",
 				"description": "Invoice expiry time in seconds (defaults to 86400 if omitted or 0)"
-			},
-			"max_proportional_lsp_fee_limit_ppm_msat": {
-				"type": "integer",
-				"description": "Optional upper bound for the proportional fee, in parts-per-million millisatoshis, that an LSP may deduct when opening the JIT channel"
 			}
 		},
 		"required": []
@@ -349,10 +343,6 @@ pub fn bolt11_receive_via_jit_channel_for_hash_schema() -> Value {
 				"type": "integer",
 				"description": "Invoice expiry time in seconds (defaults to 86400 if omitted or 0)"
 			},
-			"max_total_lsp_fee_limit_msat": {
-				"type": "integer",
-				"description": "Optional upper bound for the total fee an LSP may deduct when opening the JIT channel"
-			},
 			"payment_hash": {
 				"type": "string",
 				"description": "The hex-encoded 32-byte payment hash to use for the invoice"
@@ -370,10 +360,6 @@ pub fn bolt11_receive_variable_amount_via_jit_channel_for_hash_schema() -> Value
 			"expiry_secs": {
 				"type": "integer",
 				"description": "Invoice expiry time in seconds (defaults to 86400 if omitted or 0)"
-			},
-			"max_proportional_lsp_fee_limit_ppm_msat": {
-				"type": "integer",
-				"description": "Optional upper bound for the proportional fee, in parts-per-million millisatoshis, that an LSP may deduct when opening the JIT channel"
 			},
 			"payment_hash": {
 				"type": "string",
@@ -667,6 +653,11 @@ pub fn open_channel_schema() -> Value {
 				"type": "boolean",
 				"description": "Allow the counterparty to spend all its channel balance. Cannot be set together with announce_channel"
 			},
+			"fee_rate_sat_per_vb": {
+				"type": "integer",
+				"minimum": 1,
+				"description": "Fee rate in satoshis per virtual byte for the funding transaction. If omitted, a fee rate estimate is used"
+			},
 			"channel_config": channel_config_schema()
 		},
 		"required": ["node_pubkey", "address", "channel_amount_sats"]
@@ -691,6 +682,11 @@ pub fn splice_in_schema() -> Value {
 					{"type": "string", "const": "all"}
 				],
 				"description": "The amount in satoshis to splice into the channel, or 'all' to use all available on-chain funds"
+			},
+			"min_fee_rate_sat_per_vb": {
+				"type": "integer",
+				"minimum": 1,
+				"description": "Minimum fee rate in satoshis per virtual byte for our contribution to the splice transaction. If omitted, a fee rate estimate is used"
 			}
 		},
 		"required": ["user_channel_id", "counterparty_node_id", "splice_amount_sats"]
@@ -710,12 +706,20 @@ pub fn splice_out_schema() -> Value {
 				"description": "The hex-encoded public key of the channel's counterparty node"
 			},
 			"splice_amount_sats": {
-				"type": "integer",
-				"description": "The amount in satoshis to splice out of the channel"
+				"oneOf": [
+					{"type": "integer"},
+					{"type": "string", "const": "all"}
+				],
+				"description": "The amount in satoshis to splice out of the channel, or 'all' to splice out the maximum available channel balance"
 			},
 			"address": {
 				"type": "string",
 				"description": "Bitcoin address for the spliced-out funds. If not set, uses the node's on-chain wallet"
+			},
+			"min_fee_rate_sat_per_vb": {
+				"type": "integer",
+				"minimum": 1,
+				"description": "Minimum fee rate in satoshis per virtual byte for our contribution to the splice transaction. If omitted, a fee rate estimate is used"
 			}
 		},
 		"required": ["user_channel_id", "counterparty_node_id", "splice_amount_sats"]
@@ -734,6 +738,11 @@ pub fn bump_channel_funding_fee_schema() -> Value {
 			"counterparty_node_id": {
 				"type": "string",
 				"description": "The hex-encoded public key of the channel's peer"
+			},
+			"min_fee_rate_sat_per_vb": {
+				"type": "integer",
+				"minimum": 1,
+				"description": "Minimum fee rate in satoshis per virtual byte for the replacement transaction. If omitted, a fee rate estimate is used"
 			}
 		},
 		"required": ["user_channel_id", "counterparty_node_id"]

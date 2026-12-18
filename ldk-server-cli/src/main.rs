@@ -26,7 +26,7 @@ use ldk_server_client::error::LdkServerErrorCode::{
 	LightningError,
 };
 use ldk_server_client::ldk_server_grpc::api::{
-	onchain_send_request, open_channel_request, splice_in_request, AllFunds,
+	onchain_send_request, open_channel_request, splice_in_request, splice_out_request, AllFunds,
 	Bolt11ClaimForIdRequest, Bolt11ClaimForIdResponse, Bolt11FailForIdRequest,
 	Bolt11FailForIdResponse, Bolt11ReceiveForHashRequest, Bolt11ReceiveForHashResponse,
 	Bolt11ReceiveRequest, Bolt11ReceiveResponse,
@@ -194,19 +194,20 @@ enum Commands {
 		description_hash: Option<String>,
 		#[arg(short, long, help = "Invoice expiry time in seconds (default: 86400)")]
 		expiry_secs: Option<u32>,
+		#[arg(
+			long,
+			help = "Minimum number of blocks the final HTLC must leave until it expires, giving that much more time to obtain the preimage. Requires an amount"
+		)]
+		min_final_cltv_expiry_delta: Option<u16>,
 	},
-	#[command(about = "Claim a held payment by providing the preimage")]
+	#[command(
+		about = "Claim a held payment by providing the preimage. Validate the amount from PaymentClaimable before claiming"
+	)]
 	Bolt11ClaimForId {
 		#[arg(help = "The hex-encoded 32-byte payment ID from PaymentClaimable")]
 		payment_id: String,
 		#[arg(help = "The hex-encoded 32-byte payment preimage")]
 		preimage: String,
-		#[arg(
-			short,
-			long,
-			help = "The amount from PaymentClaimable, e.g. 50sat or 50000msat. Used for a lower-bound check, not an exact amount check; validate the event amount before claiming"
-		)]
-		claimable_amount: Option<Amount>,
 	},
 	#[command(about = "Fail/reject a held payment")]
 	Bolt11FailForId {
@@ -226,11 +227,6 @@ enum Commands {
 		description_hash: Option<String>,
 		#[arg(short, long, help = "Invoice expiry time in seconds (default: 86400)")]
 		expiry_secs: Option<u32>,
-		#[arg(
-			long,
-			help = "Maximum total fee an LSP may deduct for opening the JIT channel, e.g. 50sat or 50000msat"
-		)]
-		max_total_lsp_fee_limit: Option<Amount>,
 	},
 	#[command(
 		about = "Create a variable-amount BOLT11 invoice to receive via an LSPS2 JIT channel"
@@ -245,8 +241,6 @@ enum Commands {
 		description_hash: Option<String>,
 		#[arg(short, long, help = "Invoice expiry time in seconds (default: 86400)")]
 		expiry_secs: Option<u32>,
-		#[arg(long, help = "Maximum proportional fee the LSP may deduct in ppm-msat")]
-		max_proportional_lsp_fee_limit_ppm_msat: Option<u64>,
 	},
 	#[command(
 		about = "Create a fixed-amount BOLT11 invoice to receive via an LSPS2 JIT channel for a given payment hash (manual claim required)"
@@ -265,11 +259,6 @@ enum Commands {
 		description_hash: Option<String>,
 		#[arg(short, long, help = "Invoice expiry time in seconds (default: 86400)")]
 		expiry_secs: Option<u32>,
-		#[arg(
-			long,
-			help = "Maximum total fee an LSP may deduct for opening the JIT channel, e.g. 50sat or 50000msat"
-		)]
-		max_total_lsp_fee_limit: Option<Amount>,
 	},
 	#[command(
 		about = "Create a variable-amount BOLT11 invoice to receive via an LSPS2 JIT channel for a given payment hash (manual claim required)"
@@ -286,8 +275,6 @@ enum Commands {
 		description_hash: Option<String>,
 		#[arg(short, long, help = "Invoice expiry time in seconds (default: 86400)")]
 		expiry_secs: Option<u32>,
-		#[arg(long, help = "Maximum proportional fee the LSP may deduct in ppm-msat")]
-		max_proportional_lsp_fee_limit_ppm_msat: Option<u64>,
 	},
 	#[command(about = "Pay a BOLT11 invoice")]
 	Bolt11Send {
@@ -612,6 +599,11 @@ enum Commands {
 			help = "Allow the counterparty to spend all its channel balance. This cannot be set together with `announce_channel`."
 		)]
 		disable_counterparty_reserve: bool,
+		#[arg(
+			long,
+			help = "Fee rate in sat/vB for the funding transaction. Must be positive. If omitted, a fee rate estimate is used"
+		)]
+		fee_rate_sat_per_vb: Option<u64>,
 		// Channel config options
 		#[arg(
 			long,
@@ -659,32 +651,50 @@ enum Commands {
 			help = "The amount to splice into the channel, e.g. 50sat or 50000msat, or 'all' to use all available on-chain funds. Exact amounts must be a whole sat amount."
 		)]
 		splice_amount: AmountOrAll,
+		#[arg(
+			long,
+			help = "Minimum fee rate in sat/vB for our contribution to the splice transaction. Must be positive. If omitted, a fee rate estimate is used"
+		)]
+		min_fee_rate_sat_per_vb: Option<u64>,
 	},
-	#[command(about = "Decrease the channel balance by the given amount")]
+	#[command(
+		about = "Decrease the channel balance by the given amount, or by the maximum available amount"
+	)]
 	SpliceOut {
 		#[arg(help = "The local user_channel_id of this channel")]
 		user_channel_id: String,
 		#[arg(help = "The hex-encoded public key of the channel's counterparty node")]
 		counterparty_node_id: String,
 		#[arg(
-			help = "The amount to splice out of the channel, e.g. 50sat or 50000msat, must be a whole sat amount, cannot send msats on-chain."
+			help = "The amount to splice out of the channel, e.g. 50sat or 50000msat, or 'all' to splice out the maximum available channel balance. Exact amounts must be a whole sat amount."
 		)]
-		splice_amount: Amount,
+		splice_amount: AmountOrAll,
 		#[arg(
 			short,
 			long,
 			help = "Bitcoin address to send the spliced-out funds. If not set, uses the node's on-chain wallet"
 		)]
 		address: Option<String>,
+		#[arg(
+			long,
+			help = "Minimum fee rate in sat/vB for our contribution to the splice transaction. Must be positive. If omitted, a fee rate estimate is used"
+		)]
+		min_fee_rate_sat_per_vb: Option<u64>,
 	},
 	#[command(
-		about = "Bump a pending splice fee. Does not support general channel-opening fee bumping. LDK Node selects the fee rate; callers cannot set it"
+		about = "Bump a pending splice fee. Does not support general channel-opening fee bumping",
+		long_about = "Bump a pending splice fee. Does not support general channel-opening fee bumping. A splice-out keeps its payout: the on-chain wallet may fund the entire output and fee instead of the channel. Bumping a splice-in of all funds can change the amount added to the channel."
 	)]
 	BumpChannelFundingFee {
 		#[arg(help = "The local user channel ID as a decimal u128 string")]
 		user_channel_id: String,
 		#[arg(help = "The hex-encoded public key of the channel's peer")]
 		counterparty_node_id: String,
+		#[arg(
+			long,
+			help = "Minimum fee rate in sat/vB for the replacement transaction. Must be positive. If omitted, a fee rate estimate is used"
+		)]
+		min_fee_rate_sat_per_vb: Option<u64>,
 	},
 	#[command(about = "Return a list of known channels")]
 	ListChannels,
@@ -1000,6 +1010,7 @@ async fn main() {
 			description,
 			description_hash,
 			expiry_secs,
+			min_final_cltv_expiry_delta,
 		} => {
 			let amount_msat = amount.map(|a| a.to_msat());
 			let invoice_description = match (description, description_hash) {
@@ -1024,21 +1035,16 @@ async fn main() {
 				expiry_secs,
 				amount_msat,
 				payment_hash,
+				min_final_cltv_expiry_delta: min_final_cltv_expiry_delta.map(u32::from),
 			};
 
 			handle_response_result::<_, Bolt11ReceiveForHashResponse>(
 				client.bolt11_receive_for_hash(request).await,
 			);
 		},
-		Commands::Bolt11ClaimForId { payment_id, preimage, claimable_amount } => {
+		Commands::Bolt11ClaimForId { payment_id, preimage } => {
 			handle_response_result::<_, Bolt11ClaimForIdResponse>(
-				client
-					.bolt11_claim_for_id(Bolt11ClaimForIdRequest {
-						payment_id,
-						claimable_amount_msat: claimable_amount.map(|a| a.to_msat()),
-						preimage,
-					})
-					.await,
+				client.bolt11_claim_for_id(Bolt11ClaimForIdRequest { payment_id, preimage }).await,
 			);
 		},
 		Commands::Bolt11FailForId { payment_id } => {
@@ -1051,13 +1057,11 @@ async fn main() {
 			description,
 			description_hash,
 			expiry_secs,
-			max_total_lsp_fee_limit,
 		} => {
 			let request = Bolt11ReceiveViaJitChannelRequest {
 				amount_msat: amount.to_msat(),
 				description: parse_bolt11_invoice_description(description, description_hash),
 				expiry_secs: expiry_secs.unwrap_or(DEFAULT_EXPIRY_SECS),
-				max_total_lsp_fee_limit_msat: max_total_lsp_fee_limit.map(|a| a.to_msat()),
 			};
 
 			handle_response_result::<_, Bolt11ReceiveViaJitChannelResponse>(
@@ -1068,12 +1072,10 @@ async fn main() {
 			description,
 			description_hash,
 			expiry_secs,
-			max_proportional_lsp_fee_limit_ppm_msat,
 		} => {
 			let request = Bolt11ReceiveVariableAmountViaJitChannelRequest {
 				description: parse_bolt11_invoice_description(description, description_hash),
 				expiry_secs: expiry_secs.unwrap_or(DEFAULT_EXPIRY_SECS),
-				max_proportional_lsp_fee_limit_ppm_msat,
 			};
 
 			handle_response_result::<_, Bolt11ReceiveVariableAmountViaJitChannelResponse>(
@@ -1085,14 +1087,12 @@ async fn main() {
 			description,
 			description_hash,
 			expiry_secs,
-			max_total_lsp_fee_limit,
 			payment_hash,
 		} => {
 			let request = Bolt11ReceiveViaJitChannelForHashRequest {
 				amount_msat: amount.to_msat(),
 				description: parse_bolt11_invoice_description(description, description_hash),
 				expiry_secs: expiry_secs.unwrap_or(DEFAULT_EXPIRY_SECS),
-				max_total_lsp_fee_limit_msat: max_total_lsp_fee_limit.map(|a| a.to_msat()),
 				payment_hash,
 			};
 			handle_response_result::<_, Bolt11ReceiveViaJitChannelForHashResponse>(
@@ -1103,13 +1103,11 @@ async fn main() {
 			description,
 			description_hash,
 			expiry_secs,
-			max_proportional_lsp_fee_limit_ppm_msat,
 			payment_hash,
 		} => {
 			let request = Bolt11ReceiveVariableAmountViaJitChannelForHashRequest {
 				description: parse_bolt11_invoice_description(description, description_hash),
 				expiry_secs: expiry_secs.unwrap_or(DEFAULT_EXPIRY_SECS),
-				max_proportional_lsp_fee_limit_ppm_msat,
 				payment_hash,
 			};
 			handle_response_result::<_, Bolt11ReceiveVariableAmountViaJitChannelForHashResponse>(
@@ -1429,6 +1427,7 @@ async fn main() {
 			push_to_counterparty,
 			announce_channel,
 			disable_counterparty_reserve,
+			fee_rate_sat_per_vb,
 			forwarding_fee_proportional_millionths,
 			forwarding_fee_base_msat,
 			cltv_expiry_delta,
@@ -1460,6 +1459,7 @@ async fn main() {
 				channel_config,
 				announce_channel,
 				disable_counterparty_reserve,
+				fee_rate_sat_per_vb,
 			};
 			if wait {
 				let timeout = wait_timeout.map(std::time::Duration::from_secs);
@@ -1470,7 +1470,12 @@ async fn main() {
 				);
 			}
 		},
-		Commands::SpliceIn { user_channel_id, counterparty_node_id, splice_amount } => {
+		Commands::SpliceIn {
+			user_channel_id,
+			counterparty_node_id,
+			splice_amount,
+			min_fee_rate_sat_per_vb,
+		} => {
 			let amount = match splice_amount.to_sat().unwrap_or_else(|e| handle_error_msg(e)) {
 				Some(amount_sats) => splice_in_request::Amount::SpliceAmountSats(amount_sats),
 				None => splice_in_request::Amount::AllFunds(AllFunds {}),
@@ -1481,29 +1486,45 @@ async fn main() {
 						user_channel_id,
 						counterparty_node_id,
 						amount: Some(amount),
+						min_fee_rate_sat_per_vb,
 					})
 					.await,
 			);
 		},
-		Commands::SpliceOut { user_channel_id, counterparty_node_id, address, splice_amount } => {
-			let splice_amount_sats = splice_amount.to_sat().unwrap_or_else(|e| handle_error_msg(e));
+		Commands::SpliceOut {
+			user_channel_id,
+			counterparty_node_id,
+			address,
+			splice_amount,
+			min_fee_rate_sat_per_vb,
+		} => {
+			let amount = match splice_amount.to_sat().unwrap_or_else(|e| handle_error_msg(e)) {
+				Some(amount_sats) => splice_out_request::Amount::SpliceAmountSats(amount_sats),
+				None => splice_out_request::Amount::AllFunds(AllFunds {}),
+			};
 			handle_response_result::<_, SpliceOutResponse>(
 				client
 					.splice_out(SpliceOutRequest {
 						user_channel_id,
 						counterparty_node_id,
 						address,
-						splice_amount_sats,
+						amount: Some(amount),
+						min_fee_rate_sat_per_vb,
 					})
 					.await,
 			);
 		},
-		Commands::BumpChannelFundingFee { user_channel_id, counterparty_node_id } => {
+		Commands::BumpChannelFundingFee {
+			user_channel_id,
+			counterparty_node_id,
+			min_fee_rate_sat_per_vb,
+		} => {
 			handle_response_result::<_, BumpChannelFundingFeeResponse>(
 				client
 					.bump_channel_funding_fee(BumpChannelFundingFeeRequest {
 						user_channel_id,
 						counterparty_node_id,
+						min_fee_rate_sat_per_vb,
 					})
 					.await,
 			);
@@ -1977,24 +1998,52 @@ mod tests {
 
 	#[test]
 	fn bump_channel_funding_fee_arguments() {
-		let cli = Cli::try_parse_from(["ldk-server-cli", "bump-channel-funding-fee", "42", "peer"])
-			.unwrap();
-		match cli.command {
-			Commands::BumpChannelFundingFee { user_channel_id, counterparty_node_id } => {
-				assert_eq!(user_channel_id, "42");
-				assert_eq!(counterparty_node_id, "peer");
-			},
-			_ => panic!("wrong command"),
+		for rate in [None, Some("12")] {
+			let mut args = vec!["ldk-server-cli", "bump-channel-funding-fee", "42", "peer"];
+			if let Some(rate) = rate {
+				args.extend(["--min-fee-rate-sat-per-vb", rate]);
+			}
+			let cli = Cli::try_parse_from(args).unwrap();
+			match cli.command {
+				Commands::BumpChannelFundingFee {
+					user_channel_id,
+					counterparty_node_id,
+					min_fee_rate_sat_per_vb,
+				} => {
+					assert_eq!(user_channel_id, "42");
+					assert_eq!(counterparty_node_id, "peer");
+					assert_eq!(min_fee_rate_sat_per_vb, rate.map(|r| r.parse().unwrap()));
+				},
+				_ => panic!("wrong command"),
+			}
 		}
 		assert!(Cli::try_parse_from([
 			"ldk-server-cli",
 			"bump-channel-funding-fee",
 			"42",
 			"peer",
-			"--fee-rate-sat-per-vb",
-			"10"
+			"--min-fee-rate-sat-per-vb",
+			"1.5"
 		])
 		.is_err());
+	}
+
+	#[test]
+	fn splice_out_arguments() {
+		for (amount, expected, rate) in [("50sat", Some(50), None), ("all", None, Some("3"))] {
+			let mut args = vec!["ldk-server-cli", "splice-out", "42", "peer", amount];
+			if let Some(rate) = rate {
+				args.extend(["--min-fee-rate-sat-per-vb", rate]);
+			}
+			let cli = Cli::try_parse_from(args).unwrap();
+			match cli.command {
+				Commands::SpliceOut { splice_amount, min_fee_rate_sat_per_vb, .. } => {
+					assert_eq!(splice_amount.to_sat().unwrap(), expected);
+					assert_eq!(min_fee_rate_sat_per_vb, rate.map(|r| r.parse().unwrap()));
+				},
+				_ => panic!("wrong command"),
+			}
+		}
 	}
 
 	#[tokio::test]
