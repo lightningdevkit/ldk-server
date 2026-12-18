@@ -366,7 +366,7 @@ events below. `SubscribePaymentEvents` delivers only `PaymentReceived`, `Payment
 | `PaymentFailed`     | An outbound payment failed                                            |
 | `PaymentClaimable`  | A hodl invoice payment arrived and is waiting to be claimed or failed |
 | `PaymentForwarded`  | A payment was routed through this node                                |
-| `ChannelStateChanged` | A channel changed state (pending, ready, open failed, closed)      |
+| `ChannelStateChanged` | A channel changed state (pending, ready, closed)      |
 | `SpliceNegotiated` | A channel splice was negotiated and the funding transaction is pending confirmation |
 | `SpliceNegotiationFailed` | A channel splice negotiation round failed                       |
 
@@ -385,6 +385,12 @@ queue can continue processing.
 Use events as notifications. After reconnecting, reconcile recoverable state with APIs such as
 `GetPaymentDetails`, `ListPayments`, `ListForwardedPayments`, and `ListChannels`. Some event fields
 cannot be recovered through these APIs.
+
+To track a channel from opening to closure, call `SubscribeChannelEvents` before `OpenChannel`
+and match events using the `user_channel_id` returned by `OpenChannel`. A `CHANNEL_STATE_READY`
+event or a `ListChannels` entry with `is_channel_ready` set confirms the channel became ready.
+`CHANNEL_STATE_CLOSED` can occur before or after readiness. If you missed events, you may be
+unable to tell which happened even when the closure reason is available.
 
 ### Macaroon Management
 

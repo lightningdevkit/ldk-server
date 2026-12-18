@@ -12,7 +12,6 @@ mod macaroons;
 mod service;
 mod util;
 
-use std::collections::HashSet;
 use std::fmt;
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -28,7 +27,6 @@ use ldk_node::bitcoin::Network;
 use ldk_node::config::{Config, EsploraSyncConfig};
 use ldk_node::lightning::events::{ClosureReason, PaymentFailureReason};
 use ldk_node::lightning::ln::channelmanager::PaymentId;
-use ldk_node::lightning::ln::types::ChannelId;
 use ldk_node::lightning::util::ser::Writeable;
 use ldk_node::{Builder, CustomTlvRecord, Event, Node, SpliceFailureReason, SpliceParameters};
 use ldk_server_grpc::events;
@@ -372,12 +370,6 @@ fn main() {
 
 	runtime.block_on(async {
 		let event_node = Arc::clone(&node);
-		let mut ready_channel_ids: HashSet<ChannelId> = event_node
-			.list_channels()
-			.into_iter()
-			.filter(|channel| channel.is_channel_ready)
-			.map(|channel| channel.channel_id)
-			.collect();
 
 		let metrics: Option<Arc<Metrics>> = if config_file.metrics_enabled {
 			let poll_metrics_interval = Duration::from_secs(config_file.poll_metrics_interval.unwrap_or(60));
@@ -466,7 +458,6 @@ fn main() {
 								);
 
 								let channel_id_hex = channel_id.0.to_lower_hex_string();
-								ready_channel_ids.insert(channel_id);
 
 								send_channel_state_event(
 									event_envelope::Event::ChannelStateChanged(events::ChannelStateChanged {
@@ -503,20 +494,14 @@ fn main() {
 								);
 
 								let channel_id_hex = channel_id.0.to_lower_hex_string();
-								let was_ready = ready_channel_ids.remove(&channel_id);
 								let reason_ref = reason.as_ref();
-								let is_open_failure = !was_ready && is_channel_open_failure(reason_ref);
 
 								send_channel_state_event(
 									event_envelope::Event::ChannelStateChanged(events::ChannelStateChanged {
 										channel_id: channel_id_hex,
 										user_channel_id: user_channel_id.0.to_string(),
 										counterparty_node_id: Some(counterparty_node_id.to_string()),
-										state: if is_open_failure {
-											events::ChannelState::OpenFailed.into()
-										} else {
-											events::ChannelState::Closed.into()
-										},
+										state: events::ChannelState::Closed.into(),
 										funding_txo: None,
 										reason: reason_ref.map(closure_reason_to_proto),
 										closure_initiator: closure_initiator_from_reason(reason_ref).into(),
@@ -1026,27 +1011,6 @@ fn send_channel_state_event(
 	}
 }
 
-fn is_channel_open_failure(reason: Option<&ClosureReason>) -> bool {
-	match reason {
-		Some(ClosureReason::FundingTimedOut)
-		| Some(ClosureReason::DisconnectedPeer)
-		| Some(ClosureReason::CounterpartyCoopClosedUnfundedChannel)
-		| Some(ClosureReason::LocallyCoopClosedUnfundedChannel)
-		| Some(ClosureReason::FundingBatchClosure) => true,
-		Some(ClosureReason::CounterpartyForceClosed { .. })
-		| Some(ClosureReason::HolderForceClosed { .. })
-		| Some(ClosureReason::LegacyCooperativeClosure)
-		| Some(ClosureReason::CounterpartyInitiatedCooperativeClosure)
-		| Some(ClosureReason::LocallyInitiatedCooperativeClosure)
-		| Some(ClosureReason::CommitmentTxConfirmed)
-		| Some(ClosureReason::ProcessingError { .. })
-		| Some(ClosureReason::OutdatedChannelManager)
-		| Some(ClosureReason::HTLCsTimedOut { .. })
-		| Some(ClosureReason::PeerFeerateTooLow { .. })
-		| None => false,
-	}
-}
-
 fn closure_initiator_from_reason(
 	reason: Option<&ClosureReason>,
 ) -> events::ChannelClosureInitiator {
@@ -1295,20 +1259,6 @@ mod tests {
 		let _ = fs::remove_dir_all(&dir);
 		fs::create_dir(&dir).unwrap();
 		dir
-	}
-
-	#[test]
-	fn test_is_channel_open_failure_classification() {
-		assert!(is_channel_open_failure(Some(&ClosureReason::FundingTimedOut)));
-		assert!(is_channel_open_failure(Some(&ClosureReason::DisconnectedPeer)));
-		assert!(is_channel_open_failure(Some(&ClosureReason::FundingBatchClosure)));
-		assert!(is_channel_open_failure(Some(
-			&ClosureReason::CounterpartyCoopClosedUnfundedChannel,
-		)));
-		assert!(is_channel_open_failure(Some(&ClosureReason::LocallyCoopClosedUnfundedChannel,)));
-
-		assert!(!is_channel_open_failure(Some(&ClosureReason::CommitmentTxConfirmed)));
-		assert!(!is_channel_open_failure(None));
 	}
 
 	#[test]

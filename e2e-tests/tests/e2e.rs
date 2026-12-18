@@ -812,6 +812,7 @@ async fn test_cli_open_channel_with_wait_rejected() {
 	// The `ChannelStateChanged` event is printed to stdout so scripts can read the reason.
 	let event: serde_json::Value = serde_json::from_str(&stdout).unwrap();
 	assert!(!event["user_channel_id"].as_str().unwrap().is_empty());
+	assert_eq!(event["state"], ChannelState::Closed as i32);
 	let message = event["reason"]["message"].as_str().unwrap();
 	assert!(message.contains("Channel request rejected"), "unexpected reason: {message}");
 	assert!(stderr.contains("Channel request rejected"), "stderr: {stderr}");
@@ -955,11 +956,10 @@ async fn test_subscribe_events_channel_state_lifecycle_pending_ready_closed() {
 	assert_eq!(closed_a.counterparty_node_id.as_deref(), Some(server_b.node_id()));
 	assert!(closed_a.funding_txo.is_none());
 	let reason_a = closed_a.reason.expect("closed event must include closure reason");
-	assert!(matches!(
+	assert_eq!(
 		ChannelStateChangeReasonKind::from_i32(reason_a.kind),
 		Some(ChannelStateChangeReasonKind::LocallyInitiatedCooperativeClosure)
-			| Some(ChannelStateChangeReasonKind::LegacyCooperativeClosure)
-	));
+	);
 	assert_eq!(closed_a.closure_initiator, ChannelClosureInitiator::Local as i32);
 
 	let closed_b = wait_for_event(&mut events_b, |e| {
@@ -979,11 +979,10 @@ async fn test_subscribe_events_channel_state_lifecycle_pending_ready_closed() {
 	assert_eq!(closed_b.counterparty_node_id.as_deref(), Some(server_a.node_id()));
 	assert!(closed_b.funding_txo.is_none());
 	let reason_b = closed_b.reason.expect("closed event must include closure reason");
-	assert!(matches!(
+	assert_eq!(
 		ChannelStateChangeReasonKind::from_i32(reason_b.kind),
 		Some(ChannelStateChangeReasonKind::CounterpartyInitiatedCooperativeClosure)
-			| Some(ChannelStateChangeReasonKind::LegacyCooperativeClosure)
-	));
+	);
 	assert_eq!(closed_b.closure_initiator, ChannelClosureInitiator::Remote as i32);
 }
 

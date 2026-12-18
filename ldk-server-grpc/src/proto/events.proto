@@ -20,8 +20,8 @@ enum ChannelState {
   CHANNEL_STATE_UNSPECIFIED = 0;
   CHANNEL_STATE_PENDING = 1;
   CHANNEL_STATE_READY = 2;
-  CHANNEL_STATE_OPEN_FAILED = 3;
-  CHANNEL_STATE_CLOSED = 4;
+  // Includes channels that closed before becoming ready.
+  CHANNEL_STATE_CLOSED = 3;
 }
 
 enum ChannelClosureInitiator {

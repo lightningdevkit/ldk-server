@@ -399,8 +399,8 @@ pub enum ChannelState {
 	Unspecified = 0,
 	Pending = 1,
 	Ready = 2,
-	OpenFailed = 3,
-	Closed = 4,
+	/// Includes channels that closed before becoming ready.
+	Closed = 3,
 }
 impl ChannelState {
 	/// String value of the enum field names used in the ProtoBuf definition.
@@ -412,7 +412,6 @@ impl ChannelState {
 			ChannelState::Unspecified => "CHANNEL_STATE_UNSPECIFIED",
 			ChannelState::Pending => "CHANNEL_STATE_PENDING",
 			ChannelState::Ready => "CHANNEL_STATE_READY",
-			ChannelState::OpenFailed => "CHANNEL_STATE_OPEN_FAILED",
 			ChannelState::Closed => "CHANNEL_STATE_CLOSED",
 		}
 	}
@@ -422,7 +421,6 @@ impl ChannelState {
 			"CHANNEL_STATE_UNSPECIFIED" => Some(Self::Unspecified),
 			"CHANNEL_STATE_PENDING" => Some(Self::Pending),
 			"CHANNEL_STATE_READY" => Some(Self::Ready),
-			"CHANNEL_STATE_OPEN_FAILED" => Some(Self::OpenFailed),
 			"CHANNEL_STATE_CLOSED" => Some(Self::Closed),
 			_ => None,
 		}
