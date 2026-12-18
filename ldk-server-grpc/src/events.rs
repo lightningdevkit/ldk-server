@@ -7,14 +7,14 @@
 // You may not use this file except in accordance with one or both of these
 // licenses.
 
-/// EventEnvelope wraps different event types in a single message to be used by EventPublisher.
+/// Each message on an event subscription carries one node event.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[cfg_attr(feature = "serde", serde(default))]
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct EventEnvelope {
-	#[prost(oneof = "event_envelope::Event", tags = "2, 3, 4, 6, 7, 8, 9, 10")]
+	#[prost(oneof = "event_envelope::Event", tags = "1, 2, 3, 4, 5, 6, 7, 8")]
 	pub event: ::core::option::Option<event_envelope::Event>,
 }
 /// Nested message and enum types in `EventEnvelope`.
@@ -24,21 +24,21 @@ pub mod event_envelope {
 	#[allow(clippy::derive_partial_eq_without_eq)]
 	#[derive(Clone, PartialEq, ::prost::Oneof)]
 	pub enum Event {
-		#[prost(message, tag = "2")]
+		#[prost(message, tag = "1")]
 		PaymentReceived(super::PaymentReceived),
-		#[prost(message, tag = "3")]
+		#[prost(message, tag = "2")]
 		PaymentSuccessful(super::PaymentSuccessful),
-		#[prost(message, tag = "4")]
+		#[prost(message, tag = "3")]
 		PaymentFailed(super::PaymentFailed),
-		#[prost(message, tag = "6")]
+		#[prost(message, tag = "4")]
 		PaymentForwarded(super::PaymentForwarded),
-		#[prost(message, tag = "7")]
+		#[prost(message, tag = "5")]
 		PaymentClaimable(super::PaymentClaimable),
-		#[prost(message, tag = "8")]
+		#[prost(message, tag = "6")]
 		ChannelStateChanged(super::ChannelStateChanged),
-		#[prost(message, tag = "9")]
+		#[prost(message, tag = "7")]
 		SpliceNegotiated(super::SpliceNegotiated),
-		#[prost(message, tag = "10")]
+		#[prost(message, tag = "8")]
 		SpliceNegotiationFailed(super::SpliceNegotiationFailed),
 	}
 }
@@ -268,12 +268,18 @@ pub struct PaymentReceived {
 	/// The local identifier used to track the payment, in hex-encoded form.
 	#[prost(string, tag = "1")]
 	pub payment_id: ::prost::alloc::string::String,
-	/// The payment details for the payment in event.
+	/// Current payment details, if available from the payment store.
 	#[prost(message, optional, tag = "2")]
 	pub payment: ::core::option::Option<super::types::Payment>,
 	/// Custom TLV records attached to the incoming payment, if any.
 	#[prost(message, repeated, tag = "3")]
 	pub custom_records: ::prost::alloc::vec::Vec<super::types::CustomTlvRecord>,
+	/// The hex-encoded payment hash.
+	#[prost(string, tag = "4")]
+	pub payment_hash: ::prost::alloc::string::String,
+	/// The amount received in millisatoshis.
+	#[prost(uint64, tag = "5")]
+	pub amount_msat: u64,
 }
 /// PaymentSuccessful indicates a sent payment was successful.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -285,16 +291,23 @@ pub struct PaymentSuccessful {
 	/// The local identifier used to track the payment, in hex-encoded form.
 	#[prost(string, tag = "1")]
 	pub payment_id: ::prost::alloc::string::String,
-	/// The payment details for the payment in event.
+	/// Current payment details, if available from the payment store.
 	#[prost(message, optional, tag = "2")]
 	pub payment: ::core::option::Option<super::types::Payment>,
-	/// The hex-encoded payment preimage. Needed to build a BOLT 12 payer proof.
+	/// The hex-encoded payment preimage, if supplied by LDK Node.
+	/// Keep it to build a BOLT 12 payer proof.
 	#[prost(string, optional, tag = "3")]
 	pub payment_preimage: ::core::option::Option<::prost::alloc::string::String>,
 	/// The hex-encoded paid BOLT 12 invoice, when the payment was for a standard BOLT 12 invoice.
 	/// Unset for non-BOLT12 payments and for static invoices used in async payments.
 	#[prost(string, optional, tag = "4")]
 	pub bolt12_invoice: ::core::option::Option<::prost::alloc::string::String>,
+	/// The hex-encoded payment hash.
+	#[prost(string, tag = "5")]
+	pub payment_hash: ::prost::alloc::string::String,
+	/// The routing fee paid in millisatoshis, if known.
+	#[prost(uint64, optional, tag = "6")]
+	pub fee_paid_msat: ::core::option::Option<u64>,
 }
 /// PaymentFailed indicates a sent payment has failed.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -306,7 +319,7 @@ pub struct PaymentFailed {
 	/// The local identifier used to track the payment, in hex-encoded form.
 	#[prost(string, tag = "1")]
 	pub payment_id: ::prost::alloc::string::String,
-	/// The payment details for the payment in event.
+	/// Current payment details, if available from the payment store.
 	#[prost(message, optional, tag = "2")]
 	pub payment: ::core::option::Option<super::types::Payment>,
 	/// The reason the payment failed, if known.
@@ -320,10 +333,13 @@ pub struct PaymentFailed {
 		serde(serialize_with = "crate::serde_utils::serialize_payment_failure_reason")
 	)]
 	pub reason: ::core::option::Option<i32>,
+	/// The hex-encoded payment hash, if known when the payment failed.
+	#[prost(string, optional, tag = "4")]
+	pub payment_hash: ::core::option::Option<::prost::alloc::string::String>,
 }
 /// PaymentClaimable indicates a payment has arrived and is waiting to be manually claimed or failed.
-/// This event is only emitted for payments created via `Bolt11ReceiveForHash`, `Bolt11ReceiveViaJitChannelForHash` or `Bolt11ReceiveVariableAmountViaJitChannelForHash`.
-/// Handle every event by its payment ID before `claim_deadline`.
+/// LDK Node requests a decision for an inbound BOLT11 payment with a user-provided hash.
+/// Resolve each payment by ID promptly, before `claim_deadline` when supplied.
 /// The same invoice can produce more than one event. Fail unexpected duplicate or late payments.
 /// Delivery through SubscribeEvents is best-effort and is not replayed. If the event is missed and
 /// the payment is not otherwise claimed or failed, LDK Node automatically fails the HTLC backward at
@@ -337,13 +353,13 @@ pub struct PaymentClaimable {
 	/// The local identifier used to track the payment, in hex-encoded form.
 	#[prost(string, tag = "1")]
 	pub payment_id: ::prost::alloc::string::String,
-	/// The payment details for the claimable payment.
+	/// Current payment details, if available from the payment store.
 	#[prost(message, optional, tag = "2")]
 	pub payment: ::core::option::Option<super::types::Payment>,
 	/// Custom TLV records attached to the claimable payment, if any.
 	#[prost(message, repeated, tag = "3")]
 	pub custom_records: ::prost::alloc::vec::Vec<super::types::CustomTlvRecord>,
-	/// The block height by which this payment must be claimed before it is failed back.
+	/// The block height at which this payment fails back, if known.
 	#[prost(uint32, optional, tag = "4")]
 	pub claim_deadline: ::core::option::Option<u32>,
 	/// The amount in millisatoshis that is claimable. Validate this against the amount you expect
@@ -351,6 +367,9 @@ pub struct PaymentClaimable {
 	/// via a JIT channel, this is net of the fee withheld by the LSP.
 	#[prost(uint64, tag = "5")]
 	pub claimable_amount_msat: u64,
+	/// The hex-encoded payment hash.
+	#[prost(string, tag = "6")]
+	pub payment_hash: ::prost::alloc::string::String,
 }
 /// A payment was forwarded through the node.
 /// Events can contain multiple HTLCs and do not always have a stored history record.
@@ -399,8 +418,8 @@ pub enum ChannelState {
 	Unspecified = 0,
 	Pending = 1,
 	Ready = 2,
-	OpenFailed = 3,
-	Closed = 4,
+	/// Includes channels that closed before becoming ready.
+	Closed = 3,
 }
 impl ChannelState {
 	/// String value of the enum field names used in the ProtoBuf definition.
@@ -412,7 +431,6 @@ impl ChannelState {
 			ChannelState::Unspecified => "CHANNEL_STATE_UNSPECIFIED",
 			ChannelState::Pending => "CHANNEL_STATE_PENDING",
 			ChannelState::Ready => "CHANNEL_STATE_READY",
-			ChannelState::OpenFailed => "CHANNEL_STATE_OPEN_FAILED",
 			ChannelState::Closed => "CHANNEL_STATE_CLOSED",
 		}
 	}
@@ -422,7 +440,6 @@ impl ChannelState {
 			"CHANNEL_STATE_UNSPECIFIED" => Some(Self::Unspecified),
 			"CHANNEL_STATE_PENDING" => Some(Self::Pending),
 			"CHANNEL_STATE_READY" => Some(Self::Ready),
-			"CHANNEL_STATE_OPEN_FAILED" => Some(Self::OpenFailed),
 			"CHANNEL_STATE_CLOSED" => Some(Self::Closed),
 			_ => None,
 		}

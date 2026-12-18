@@ -26,7 +26,7 @@ use serde::Serialize;
 pub struct CliPaginatedResponse<T> {
 	/// List of items.
 	pub list: Vec<T>,
-	/// Next page token formatted as "token:idx", or None if no more pages.
+	/// Opaque token for the next page, omitted after the last page.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub next_page_token: Option<String>,
 }

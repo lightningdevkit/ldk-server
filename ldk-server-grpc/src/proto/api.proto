@@ -20,73 +20,73 @@ message GetNodeInfoResponse {
   // The best block to which our Lightning wallet is currently synced.
   //
   // Should be always set, will never be `None`.
-  types.BestBlock current_best_block = 3;
+  types.BestBlock current_best_block = 2;
 
   // The timestamp, in seconds since start of the UNIX epoch, when we last successfully synced our Lightning wallet to
   // the chain tip.
   //
   // Will be `None` if the wallet hasn't been synced yet.
-  optional uint64 latest_lightning_wallet_sync_timestamp = 4;
+  optional uint64 latest_lightning_wallet_sync_timestamp = 3;
 
   // The timestamp, in seconds since start of the UNIX epoch, when we last successfully synced our on-chain
   // wallet to the chain tip.
   //
   // Will be `None` if the wallet hasn’t been synced since the node was initialized.
-  optional uint64 latest_onchain_wallet_sync_timestamp = 5;
+  optional uint64 latest_onchain_wallet_sync_timestamp = 4;
 
   // The timestamp, in seconds since start of the UNIX epoch, when we last successfully update our fee rate cache.
   //
   // Will be `None` if the cache hasn’t been updated since the node was initialized.
-  optional uint64 latest_fee_rate_cache_update_timestamp = 6;
+  optional uint64 latest_fee_rate_cache_update_timestamp = 5;
 
   // The timestamp, in seconds since start of the UNIX epoch, when the last rapid gossip sync (RGS) snapshot we
   // successfully applied was generated.
   //
   // Will be `None` if RGS isn’t configured or the snapshot hasn’t been updated since the node was initialized.
-  optional uint64 latest_rgs_snapshot_timestamp = 7;
+  optional uint64 latest_rgs_snapshot_timestamp = 6;
 
   // The timestamp, in seconds since start of the UNIX epoch, when we last broadcasted a node announcement.
   //
   // Will be `None` if we have no public channels or we haven’t broadcasted since the node was initialized.
-  optional uint64  latest_node_announcement_broadcast_timestamp = 8;
+  optional uint64  latest_node_announcement_broadcast_timestamp = 7;
 
   // The addresses the node is currently listening on for incoming connections.
   //
   // Will be empty if the node is not listening on any addresses.
-  repeated string listening_addresses = 9;
+  repeated string listening_addresses = 8;
 
   // The addresses the node announces to the network.
   //
   // Will be empty if no announcement addresses are configured.
-  repeated string announcement_addresses = 10;
+  repeated string announcement_addresses = 9;
 
   // The node alias, if configured.
   //
   // Will be `None` if no alias is configured.
-  optional string node_alias = 11;
+  optional string node_alias = 10;
 
   // The node URIs that can be used to connect to this node, in the format `node_id@address`.
   //
   // These are constructed from the announcement addresses and the node's public key.
   // Will be empty if no announcement addresses are configured.
-  repeated string node_uris = 12;
+  repeated string node_uris = 11;
 
   // The Bitcoin network the node is running on (e.g., "bitcoin", "testnet", "signet", "regtest").
-  types.Network network = 13;
+  types.Network network = 12;
 
   // Features advertised by this node, keyed by the signaled BOLT feature bit.
-  map<uint32, types.Feature> features = 14;
+  map<uint32, types.Feature> features = 13;
 
   // The timestamp, in seconds since start of the UNIX epoch, when we last successfully merged
   // external pathfinding scores.
   //
   // Will be `None` if background pathfinding score syncing isn't configured, or no scores have
   // been merged since the node was initialized.
-  optional uint64 latest_pathfinding_scores_sync_timestamp = 15;
+  optional uint64 latest_pathfinding_scores_sync_timestamp = 14;
 
   // The ldk-server build that is serving this request, in the same form as `ldk-server --version`:
   // `<cargo version> (<git commit>)`.
-  string version = 16;
+  string version = 15;
 }
 
 // Retrieve a new on-chain funding address.
@@ -232,11 +232,8 @@ message Bolt11ClaimForIdRequest {
   // The hex-encoded 32-byte payment ID from `PaymentClaimable`.
   string payment_id = 1;
 
-  reserved 2;
-  reserved "claimable_amount_msat";
-
   // The hex-encoded 32-byte payment preimage.
-  string preimage = 3;
+  string preimage = 2;
 }
 
 // The response for the `Bolt11ClaimForId` RPC. On failure, a gRPC error status is returned.
@@ -268,9 +265,6 @@ message Bolt11ReceiveViaJitChannelRequest {
 
   // Invoice expiry time in seconds.
   uint32 expiry_secs = 3;
-
-  reserved 4;
-  reserved "max_total_lsp_fee_limit_msat";
 }
 
 // The response for the `Bolt11ReceiveViaJitChannel` RPC. On failure, a gRPC error status is returned.
@@ -291,9 +285,6 @@ message Bolt11ReceiveVariableAmountViaJitChannelRequest {
 
   // Invoice expiry time in seconds.
   uint32 expiry_secs = 2;
-
-  reserved 3;
-  reserved "max_proportional_lsp_fee_limit_ppm_msat";
 }
 
 // The response for the `Bolt11ReceiveVariableAmountViaJitChannel` RPC. On failure, a gRPC error status is returned.
@@ -320,12 +311,9 @@ message Bolt11ReceiveViaJitChannelForHashRequest {
   // Invoice expiry time in seconds.
   uint32 expiry_secs = 3;
 
-  reserved 4;
-  reserved "max_total_lsp_fee_limit_msat";
-
   // The hex-encoded 32-byte payment hash to use for the invoice.
   // Use a new payment hash for each invoice. Reuse is unsafe and can cause loss of funds.
-  string payment_hash = 5;
+  string payment_hash = 4;
 }
 
 // The response for the `Bolt11ReceiveViaJitChannelForHash` RPC. On failure, a gRPC error status is returned.
@@ -348,12 +336,9 @@ message Bolt11ReceiveVariableAmountViaJitChannelForHashRequest {
   // Invoice expiry time in seconds.
   uint32 expiry_secs = 2;
 
-  reserved 3;
-  reserved "max_proportional_lsp_fee_limit_ppm_msat";
-
   // The hex-encoded 32-byte payment hash to use for the invoice.
   // Use a new payment hash for each invoice. Reuse is unsafe and can cause loss of funds.
-  string payment_hash = 4;
+  string payment_hash = 3;
 }
 
 // The response for the `Bolt11ReceiveVariableAmountViaJitChannelForHash` RPC. On failure, a gRPC error status is returned.
@@ -622,20 +607,20 @@ message OpenChannelRequest {
     uint64 channel_amount_sats = 3;
 
     // Commit all available on-chain funds, minus fees and any required Anchor channel reserves.
-    AllFunds all_funds = 8;
+    AllFunds all_funds = 4;
   }
 
-  // The amount of satoshis to push to the remote side as part of the initial commitment state.
-  optional uint64 push_to_counterparty_msat = 4;
+  // The amount of millisatoshis to push to the remote side as part of the initial commitment state.
+  optional uint64 push_to_counterparty_msat = 5;
 
   // The channel configuration to be used for opening this channel. If unset, default ChannelConfig is used.
-  optional types.ChannelConfig channel_config = 5;
+  optional types.ChannelConfig channel_config = 6;
 
   // Whether the channel should be public.
-  bool announce_channel = 6;
+  bool announce_channel = 7;
 
   // Allow the counterparty to spend all its channel balance. This cannot be set together with `announce_channel`.
-  bool disable_counterparty_reserve = 7;
+  bool disable_counterparty_reserve = 8;
 
   // The fee rate in satoshis per virtual byte to use for the funding transaction. With
   // `all_funds`, it also determines the rate at which the maximum channel amount is computed.
@@ -1181,28 +1166,28 @@ message DecodeInvoiceResponse {
   optional string description = 6;
 
   // The hex-encoded SHA-256 hash of the description, if a description hash was used.
-  optional string description_hash = 14;
+  optional string description_hash = 7;
 
   // The fallback on-chain address, if any.
-  optional string fallback_address = 7;
+  optional string fallback_address = 8;
 
   // The minimum final CLTV expiry delta.
-  uint64 min_final_cltv_expiry_delta = 8;
+  uint64 min_final_cltv_expiry_delta = 9;
 
   // The hex-encoded 32-byte payment secret.
-  string payment_secret = 9;
+  string payment_secret = 10;
 
   // Route hints for finding a path to the payee.
-  repeated types.Bolt11RouteHint route_hints = 10;
+  repeated types.Bolt11RouteHint route_hints = 11;
 
   // Features advertised in the invoice, keyed by the signaled BOLT feature bit.
-  map<uint32, types.Feature> features = 11;
+  map<uint32, types.Feature> features = 12;
 
   // The currency or network (e.g., "bitcoin", "testnet", "signet", "regtest").
-  string currency = 12;
+  string currency = 13;
 
   // The payment metadata, hex-encoded. Only present if the invoice includes payment metadata.
-  optional string payment_metadata = 13;
+  optional string payment_metadata = 14;
 
   // Whether the invoice has expired.
   bool is_expired = 15;

@@ -113,7 +113,7 @@ fn classify(event: Event, user_channel_id: &str) -> Option<Outcome> {
 	match event.state() {
 		// `Ready` only arrives first if the `Pending` event was missed.
 		ChannelState::Pending | ChannelState::Ready => Some(Outcome::Pending(event)),
-		ChannelState::OpenFailed | ChannelState::Closed => Some(Outcome::Failed(event)),
+		ChannelState::Closed => Some(Outcome::Failed(event)),
 		ChannelState::Unspecified => None,
 	}
 }

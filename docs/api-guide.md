@@ -136,13 +136,13 @@ The canonical API definitions live in `ldk-server-grpc/src/proto/`:
 | `api.proto`    | All RPC request/response messages and documentation |
 | `types.proto`  | Shared types (Payment, Channel, Peer, etc.)         |
 | `events.proto` | Event envelope and event types for streaming        |
-| `error.proto`  | Error response definitions                          |
 
 ### Generating Client Stubs
 
 Any standard `protoc` toolchain can generate clients from these proto files. The proto directory
-path is `ldk-server-grpc/src/proto/`. For Rust specifically, the `ldk-server-client` crate
-provides a ready-made async client.
+path is `ldk-server-grpc/src/proto/`. Generate bindings from the revision you deploy.
+Protobuf decoders skip unknown fields, so an RPC can succeed even if the daemon ignores
+a request option. The `ldk-server-client` crate provides an async client for Rust.
 
 ## Error Model
 
@@ -217,7 +217,9 @@ These RPCs support a manual claim/fail workflow for held payments. See
 ### BOLT11 JIT Channels (LSPS2)
 
 Requires at least one `[[liquidity.lsps_client]]` entry for an LSPS2-capable LSP. The LSP opens
-a channel just-in-time when the invoice is paid.
+a channel just-in-time when the invoice is paid. To cap the opening fee, configure
+`liquidity.lsps2_max_total_lsp_fee_limit_msat` on the daemon before issuing the invoice.
+The daemon applies this policy to all four RPCs.
 
 | RPC                                        | Description                                               |
 |--------------------------------------------|-----------------------------------------------------------|
@@ -337,6 +339,11 @@ See [Pagination](#pagination) below for how to page through results.
 | `DecodeInvoice`           | Decode a BOLT11 invoice and return its parsed fields |
 | `DecodeOffer`             | Decode a BOLT12 offer and return its parsed fields   |
 
+Set only the routing limits you need in `route_parameters`. For example,
+`route_parameters { max_total_routing_fee_msat: 50000 }` caps fees at 50 sats.
+Omitted fields use LDK defaults. The default fee cap is 1% of the payment amount + 50 sats.
+An explicitly encoded zero is honored.
+
 ### Event Streaming
 
 | RPC                         | Description                                                                 |
@@ -359,7 +366,7 @@ events below. `SubscribePaymentEvents` delivers only `PaymentReceived`, `Payment
 | `PaymentFailed`     | An outbound payment failed                                            |
 | `PaymentClaimable`  | A hodl invoice payment arrived and is waiting to be claimed or failed |
 | `PaymentForwarded`  | A payment was routed through this node                                |
-| `ChannelStateChanged` | A channel changed state (pending, ready, open failed, closed)      |
+| `ChannelStateChanged` | A channel changed state (pending, ready, closed)      |
 | `SpliceNegotiated` | A channel splice was negotiated and the funding transaction is pending confirmation |
 | `SpliceNegotiationFailed` | A channel splice negotiation round failed                       |
 
@@ -371,13 +378,20 @@ events below. `SubscribePaymentEvents` delivers only `PaymentReceived`, `Payment
 
 Events are broadcast to all currently connected subscribers. The server uses a bounded broadcast
 channel (capacity 1024), so a slow subscriber that falls behind will miss events. Disconnected
-clients also miss events and receive only new events after reconnecting. If the server cannot read
-data required to construct a payment event, it logs the error and skips that event so the event
-queue can continue processing.
+clients also miss events and receive only new events after reconnecting.
+
+Payment events carry the fields supplied by LDK Node. The additional `payment` snapshot is
+present when the server can read the current payment record.
 
 Use events as notifications. After reconnecting, reconcile recoverable state with APIs such as
 `GetPaymentDetails`, `ListPayments`, `ListForwardedPayments`, and `ListChannels`. Some event fields
 cannot be recovered through these APIs.
+
+To track a channel from opening to closure, call `SubscribeChannelEvents` before `OpenChannel`
+and match events using the `user_channel_id` returned by `OpenChannel`. A `CHANNEL_STATE_READY`
+event or a `ListChannels` entry with `is_channel_ready` set confirms the channel became ready.
+`CHANNEL_STATE_CLOSED` can occur before or after readiness. If you missed events, you may be
+unable to tell which happened even when the closure reason is available.
 
 ### Macaroon Management
 
@@ -406,22 +420,21 @@ optional Basic Auth. See [Configuration](configuration.md#metrics) for setup.
 
 Subscribe with `SubscribeEvents` before you send a BOLT 12 payment. Events are not replayed.
 
-When `PaymentSuccessful` arrives, retain its `payment_id`, `payment_preimage`, and
-`bolt12_invoice`. Pass these values to `Bolt12CreatePayerProof`. The request can also select the
-optional invoice fields that the proof discloses. Payment history APIs cannot recover all the
-inputs required to create a proof if this event is missed. Save these values before processing
-other events.
+Save the `PaymentSuccessful` event before processing other events. To create a payer proof,
+the receipt must contain both `payment_preimage` and `bolt12_invoice`. Pass them and the
+`payment_id` to `Bolt12CreatePayerProof`. The request can also select the optional invoice
+fields that the proof discloses. Payment history APIs cannot recover all the proof inputs.
 
 With the CLI, `pay --wait` subscribes before sending and prints the full `PaymentSuccessful`
 event on success. Save its JSON output to retain the proof inputs:
 
 ```bash
-ldk-server-cli pay --wait "$OFFER" > payment-receipt.json
-ldk-server-cli bolt12-create-payer-proof \
-  "$(jq -r '.payment_id' payment-receipt.json)" \
-  "$(jq -r '.payment_preimage' payment-receipt.json)" \
-  "$(jq -r '.bolt12_invoice' payment-receipt.json)" \
-  --include-offer-description --include-invoice-amount
+ldk-server-cli pay --wait "$OFFER" > payment-receipt.json &&
+  payment_id=$(jq -er '.payment_id' payment-receipt.json) &&
+  preimage=$(jq -er '.payment_preimage' payment-receipt.json) &&
+  invoice=$(jq -er '.bolt12_invoice' payment-receipt.json) &&
+  ldk-server-cli bolt12-create-payer-proof "$payment_id" "$preimage" "$invoice" \
+    --include-offer-description --include-invoice-amount
 ```
 
 Run proof creation against the same node that made the payment. The receipt file is saved by
@@ -442,7 +455,7 @@ Hodl invoices allow you to inspect and conditionally accept incoming payments:
    more blocks until the held HTLC expires, giving you more time to obtain the preimage.
 3. **Handle each payment:** Save the payment ID from each `PaymentClaimable` event. A payer can pay
    the same invoice more than once. Each payment has a separate event and payment ID.
-4. **Decide before `claim_deadline`:**
+4. **Resolve the payment promptly, before `claim_deadline` when supplied:**
     - **Accept an expected payment:** Check the event's `claimable_amount_msat` against the amount
       you expect. For an invoice received via a JIT channel, this amount is net of the fee the
       LSP withheld for opening the channel, so compare it against what you expect to receive

@@ -43,18 +43,14 @@ jobs:
           cargo fmt --all -- --check
           # e2e-tests is excluded from the workspace and must be checked separately
           cargo fmt --manifest-path e2e-tests/Cargo.toml --all -- --check
-      - name: Pin packages to allow for MSRV
-        if: matrix.msrv
-        run: |
-          cargo update -p idna_adapter --precise "1.2.0" --verbose # idna_adapter 1.2.1 uses ICU4X 2.2.0, requiring 1.86 and newer
       - name: Build on Rust ${{ matrix.toolchain }}
-        run: cargo build --verbose --color always
+        run: cargo build --locked --verbose --color always
       - name: Check clippy if on msrv
         if: matrix.msrv
-        run: cargo clippy --all-features -- -D warnings
+        run: cargo clippy --locked --all-features -- -D warnings
       - name: Test on Rust ${{ matrix.toolchain }}
-        run: cargo test --all-features
+        run: cargo test --locked --all-features
       - name: Cargo check release on Rust ${{ matrix.toolchain }}
-        run: cargo check --release
+        run: cargo check --locked --release
       - name: Cargo check doc on Rust ${{ matrix.toolchain }}
-        run: cargo doc --release
+        run: cargo doc --locked --release

@@ -41,19 +41,19 @@ impl fmt::Display for LdkServerError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[allow(clippy::enum_variant_names)]
 pub(crate) enum LdkServerErrorCode {
-	/// Please refer to [`protos::error::ErrorCode::InvalidRequestError`].
+	/// The request contains invalid arguments or cannot be decoded.
 	InvalidRequestError,
 
-	/// Please refer to [`protos::error::ErrorCode::AuthError`].
+	/// The request lacks valid credentials.
 	AuthError,
 
 	/// The request was authenticated, but the key does not have the required permission.
 	AuthorizationError,
 
-	/// Please refer to [`protos::error::ErrorCode::LightningError`].
+	/// The Lightning operation failed.
 	LightningError,
 
-	/// Please refer to [`protos::error::ErrorCode::InternalServerError`].
+	/// The daemon encountered an internal error.
 	InternalServerError,
 }
 
