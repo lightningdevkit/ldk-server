@@ -41,19 +41,19 @@ impl fmt::Display for LdkServerError {
 /// Defines error codes for categorizing LDK server errors.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LdkServerErrorCode {
-	/// Please refer to [`ldk_server_grpc::error::ErrorCode::InvalidRequestError`].
+	/// The request contains invalid arguments or cannot be decoded.
 	InvalidRequestError,
 
-	/// Please refer to [`ldk_server_grpc::error::ErrorCode::AuthError`].
+	/// The request lacks valid credentials.
 	AuthError,
 
 	/// The credentials are valid, but lack the permission required by this RPC.
 	AuthorizationError,
 
-	/// Please refer to [`ldk_server_grpc::error::ErrorCode::LightningError`].
+	/// The Lightning operation failed.
 	LightningError,
 
-	/// Please refer to [`ldk_server_grpc::error::ErrorCode::InternalServerError`].
+	/// The daemon encountered an internal error.
 	InternalServerError,
 
 	/// There is an unknown error, it could be a client-side bug, unrecognized error-code, network error

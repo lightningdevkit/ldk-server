@@ -111,14 +111,13 @@ fn generate_protos() {
 				"src/proto/api.proto",
 				"src/proto/types.proto",
 				"src/proto/events.proto",
-				"src/proto/error.proto",
 			],
 			&["src/proto/"],
 		)
 		.expect("protobuf compilation failed");
 	let out_dir = env::var("OUT_DIR").unwrap();
 	println!("OUT_DIR: {}", &out_dir);
-	for file in &["api.rs", "types.rs", "events.rs", "error.rs"] {
+	for file in &["api.rs", "types.rs", "events.rs"] {
 		let from_path = Path::new(&out_dir).join(file);
 		let content = fs::read(&from_path).unwrap();
 		let mut dest = fs::File::create(Path::new("src").join(file)).unwrap();

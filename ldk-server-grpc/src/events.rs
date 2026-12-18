@@ -7,14 +7,14 @@
 // You may not use this file except in accordance with one or both of these
 // licenses.
 
-/// EventEnvelope wraps different event types in a single message to be used by EventPublisher.
+/// Each message on an event subscription carries one node event.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[cfg_attr(feature = "serde", serde(default))]
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct EventEnvelope {
-	#[prost(oneof = "event_envelope::Event", tags = "2, 3, 4, 6, 7, 8, 9, 10")]
+	#[prost(oneof = "event_envelope::Event", tags = "1, 2, 3, 4, 5, 6, 7, 8")]
 	pub event: ::core::option::Option<event_envelope::Event>,
 }
 /// Nested message and enum types in `EventEnvelope`.
@@ -24,21 +24,21 @@ pub mod event_envelope {
 	#[allow(clippy::derive_partial_eq_without_eq)]
 	#[derive(Clone, PartialEq, ::prost::Oneof)]
 	pub enum Event {
-		#[prost(message, tag = "2")]
+		#[prost(message, tag = "1")]
 		PaymentReceived(super::PaymentReceived),
-		#[prost(message, tag = "3")]
+		#[prost(message, tag = "2")]
 		PaymentSuccessful(super::PaymentSuccessful),
-		#[prost(message, tag = "4")]
+		#[prost(message, tag = "3")]
 		PaymentFailed(super::PaymentFailed),
-		#[prost(message, tag = "6")]
+		#[prost(message, tag = "4")]
 		PaymentForwarded(super::PaymentForwarded),
-		#[prost(message, tag = "7")]
+		#[prost(message, tag = "5")]
 		PaymentClaimable(super::PaymentClaimable),
-		#[prost(message, tag = "8")]
+		#[prost(message, tag = "6")]
 		ChannelStateChanged(super::ChannelStateChanged),
-		#[prost(message, tag = "9")]
+		#[prost(message, tag = "7")]
 		SpliceNegotiated(super::SpliceNegotiated),
-		#[prost(message, tag = "10")]
+		#[prost(message, tag = "8")]
 		SpliceNegotiationFailed(super::SpliceNegotiationFailed),
 	}
 }

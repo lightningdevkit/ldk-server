@@ -136,13 +136,13 @@ The canonical API definitions live in `ldk-server-grpc/src/proto/`:
 | `api.proto`    | All RPC request/response messages and documentation |
 | `types.proto`  | Shared types (Payment, Channel, Peer, etc.)         |
 | `events.proto` | Event envelope and event types for streaming        |
-| `error.proto`  | Error response definitions                          |
 
 ### Generating Client Stubs
 
 Any standard `protoc` toolchain can generate clients from these proto files. The proto directory
-path is `ldk-server-grpc/src/proto/`. For Rust specifically, the `ldk-server-client` crate
-provides a ready-made async client.
+path is `ldk-server-grpc/src/proto/`. Generate bindings from the revision you deploy.
+Protobuf decoders skip unknown fields, so an RPC can succeed even if the daemon ignores
+a request option. The `ldk-server-client` crate provides an async client for Rust.
 
 ## Error Model
 
@@ -217,7 +217,9 @@ These RPCs support a manual claim/fail workflow for held payments. See
 ### BOLT11 JIT Channels (LSPS2)
 
 Requires at least one `[[liquidity.lsps_client]]` entry for an LSPS2-capable LSP. The LSP opens
-a channel just-in-time when the invoice is paid.
+a channel just-in-time when the invoice is paid. To cap the opening fee, configure
+`liquidity.lsps2_max_total_lsp_fee_limit_msat` on the daemon before issuing the invoice.
+The daemon applies this policy to all four RPCs.
 
 | RPC                                        | Description                                               |
 |--------------------------------------------|-----------------------------------------------------------|

@@ -30,74 +30,74 @@ pub struct GetNodeInfoResponse {
 	/// The best block to which our Lightning wallet is currently synced.
 	///
 	/// Should be always set, will never be `None`.
-	#[prost(message, optional, tag = "3")]
+	#[prost(message, optional, tag = "2")]
 	pub current_best_block: ::core::option::Option<super::types::BestBlock>,
 	/// The timestamp, in seconds since start of the UNIX epoch, when we last successfully synced our Lightning wallet to
 	/// the chain tip.
 	///
 	/// Will be `None` if the wallet hasn't been synced yet.
-	#[prost(uint64, optional, tag = "4")]
+	#[prost(uint64, optional, tag = "3")]
 	pub latest_lightning_wallet_sync_timestamp: ::core::option::Option<u64>,
 	/// The timestamp, in seconds since start of the UNIX epoch, when we last successfully synced our on-chain
 	/// wallet to the chain tip.
 	///
 	/// Will be `None` if the wallet hasn’t been synced since the node was initialized.
-	#[prost(uint64, optional, tag = "5")]
+	#[prost(uint64, optional, tag = "4")]
 	pub latest_onchain_wallet_sync_timestamp: ::core::option::Option<u64>,
 	/// The timestamp, in seconds since start of the UNIX epoch, when we last successfully update our fee rate cache.
 	///
 	/// Will be `None` if the cache hasn’t been updated since the node was initialized.
-	#[prost(uint64, optional, tag = "6")]
+	#[prost(uint64, optional, tag = "5")]
 	pub latest_fee_rate_cache_update_timestamp: ::core::option::Option<u64>,
 	/// The timestamp, in seconds since start of the UNIX epoch, when the last rapid gossip sync (RGS) snapshot we
 	/// successfully applied was generated.
 	///
 	/// Will be `None` if RGS isn’t configured or the snapshot hasn’t been updated since the node was initialized.
-	#[prost(uint64, optional, tag = "7")]
+	#[prost(uint64, optional, tag = "6")]
 	pub latest_rgs_snapshot_timestamp: ::core::option::Option<u64>,
 	/// The timestamp, in seconds since start of the UNIX epoch, when we last broadcasted a node announcement.
 	///
 	/// Will be `None` if we have no public channels or we haven’t broadcasted since the node was initialized.
-	#[prost(uint64, optional, tag = "8")]
+	#[prost(uint64, optional, tag = "7")]
 	pub latest_node_announcement_broadcast_timestamp: ::core::option::Option<u64>,
 	/// The addresses the node is currently listening on for incoming connections.
 	///
 	/// Will be empty if the node is not listening on any addresses.
-	#[prost(string, repeated, tag = "9")]
+	#[prost(string, repeated, tag = "8")]
 	pub listening_addresses: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 	/// The addresses the node announces to the network.
 	///
 	/// Will be empty if no announcement addresses are configured.
-	#[prost(string, repeated, tag = "10")]
+	#[prost(string, repeated, tag = "9")]
 	pub announcement_addresses: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 	/// The node alias, if configured.
 	///
 	/// Will be `None` if no alias is configured.
-	#[prost(string, optional, tag = "11")]
+	#[prost(string, optional, tag = "10")]
 	pub node_alias: ::core::option::Option<::prost::alloc::string::String>,
 	/// The node URIs that can be used to connect to this node, in the format `node_id@address`.
 	///
 	/// These are constructed from the announcement addresses and the node's public key.
 	/// Will be empty if no announcement addresses are configured.
-	#[prost(string, repeated, tag = "12")]
+	#[prost(string, repeated, tag = "11")]
 	pub node_uris: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 	/// The Bitcoin network the node is running on (e.g., "bitcoin", "testnet", "signet", "regtest").
-	#[prost(enumeration = "super::types::Network", tag = "13")]
+	#[prost(enumeration = "super::types::Network", tag = "12")]
 	#[cfg_attr(feature = "serde", serde(serialize_with = "crate::serde_utils::serialize_network"))]
 	pub network: i32,
 	/// Features advertised by this node, keyed by the signaled BOLT feature bit.
-	#[prost(btree_map = "uint32, message", tag = "14")]
+	#[prost(btree_map = "uint32, message", tag = "13")]
 	pub features: ::prost::alloc::collections::BTreeMap<u32, super::types::Feature>,
 	/// The timestamp, in seconds since start of the UNIX epoch, when we last successfully merged
 	/// external pathfinding scores.
 	///
 	/// Will be `None` if background pathfinding score syncing isn't configured, or no scores have
 	/// been merged since the node was initialized.
-	#[prost(uint64, optional, tag = "15")]
+	#[prost(uint64, optional, tag = "14")]
 	pub latest_pathfinding_scores_sync_timestamp: ::core::option::Option<u64>,
 	/// The ldk-server build that is serving this request, in the same form as `ldk-server --version`:
 	/// `<cargo version> (<git commit>)`.
-	#[prost(string, tag = "16")]
+	#[prost(string, tag = "15")]
 	pub version: ::prost::alloc::string::String,
 }
 /// Retrieve a new on-chain funding address.
@@ -299,7 +299,7 @@ pub struct Bolt11ClaimForIdRequest {
 	#[prost(string, tag = "1")]
 	pub payment_id: ::prost::alloc::string::String,
 	/// The hex-encoded 32-byte payment preimage.
-	#[prost(string, tag = "3")]
+	#[prost(string, tag = "2")]
 	pub preimage: ::prost::alloc::string::String,
 }
 /// The response for the `Bolt11ClaimForId` RPC. On failure, a gRPC error status is returned.
@@ -412,7 +412,7 @@ pub struct Bolt11ReceiveViaJitChannelForHashRequest {
 	pub expiry_secs: u32,
 	/// The hex-encoded 32-byte payment hash to use for the invoice.
 	/// Use a new payment hash for each invoice. Reuse is unsafe and can cause loss of funds.
-	#[prost(string, tag = "5")]
+	#[prost(string, tag = "4")]
 	pub payment_hash: ::prost::alloc::string::String,
 }
 /// The response for the `Bolt11ReceiveViaJitChannelForHash` RPC. On failure, a gRPC error status is returned.
@@ -447,7 +447,7 @@ pub struct Bolt11ReceiveVariableAmountViaJitChannelForHashRequest {
 	pub expiry_secs: u32,
 	/// The hex-encoded 32-byte payment hash to use for the invoice.
 	/// Use a new payment hash for each invoice. Reuse is unsafe and can cause loss of funds.
-	#[prost(string, tag = "4")]
+	#[prost(string, tag = "3")]
 	pub payment_hash: ::prost::alloc::string::String,
 }
 /// The response for the `Bolt11ReceiveVariableAmountViaJitChannelForHash` RPC. On failure, a gRPC error status is returned.
@@ -807,17 +807,17 @@ pub struct OpenChannelRequest {
 	/// It can be of type IPv4:port, IPv6:port, OnionV3:port or hostname:port
 	#[prost(string, tag = "2")]
 	pub address: ::prost::alloc::string::String,
-	/// The amount of satoshis to push to the remote side as part of the initial commitment state.
-	#[prost(uint64, optional, tag = "4")]
+	/// The amount of millisatoshis to push to the remote side as part of the initial commitment state.
+	#[prost(uint64, optional, tag = "5")]
 	pub push_to_counterparty_msat: ::core::option::Option<u64>,
 	/// The channel configuration to be used for opening this channel. If unset, default ChannelConfig is used.
-	#[prost(message, optional, tag = "5")]
+	#[prost(message, optional, tag = "6")]
 	pub channel_config: ::core::option::Option<super::types::ChannelConfig>,
 	/// Whether the channel should be public.
-	#[prost(bool, tag = "6")]
+	#[prost(bool, tag = "7")]
 	pub announce_channel: bool,
 	/// Allow the counterparty to spend all its channel balance. This cannot be set together with `announce_channel`.
-	#[prost(bool, tag = "7")]
+	#[prost(bool, tag = "8")]
 	pub disable_counterparty_reserve: bool,
 	/// The fee rate in satoshis per virtual byte to use for the funding transaction. With
 	/// `all_funds`, it also determines the rate at which the maximum channel amount is computed.
@@ -825,7 +825,7 @@ pub struct OpenChannelRequest {
 	#[prost(uint64, optional, tag = "9")]
 	pub fee_rate_sat_per_vb: ::core::option::Option<u64>,
 	/// Required. The funds to commit to the channel.
-	#[prost(oneof = "open_channel_request::Amount", tags = "3, 8")]
+	#[prost(oneof = "open_channel_request::Amount", tags = "3, 4")]
 	pub amount: ::core::option::Option<open_channel_request::Amount>,
 }
 /// Nested message and enum types in `OpenChannelRequest`.
@@ -840,7 +840,7 @@ pub mod open_channel_request {
 		#[prost(uint64, tag = "3")]
 		ChannelAmountSats(u64),
 		/// Commit all available on-chain funds, minus fees and any required Anchor channel reserves.
-		#[prost(message, tag = "8")]
+		#[prost(message, tag = "4")]
 		AllFunds(super::AllFunds),
 	}
 }
@@ -1679,28 +1679,28 @@ pub struct DecodeInvoiceResponse {
 	#[prost(string, optional, tag = "6")]
 	pub description: ::core::option::Option<::prost::alloc::string::String>,
 	/// The hex-encoded SHA-256 hash of the description, if a description hash was used.
-	#[prost(string, optional, tag = "14")]
+	#[prost(string, optional, tag = "7")]
 	pub description_hash: ::core::option::Option<::prost::alloc::string::String>,
 	/// The fallback on-chain address, if any.
-	#[prost(string, optional, tag = "7")]
+	#[prost(string, optional, tag = "8")]
 	pub fallback_address: ::core::option::Option<::prost::alloc::string::String>,
 	/// The minimum final CLTV expiry delta.
-	#[prost(uint64, tag = "8")]
+	#[prost(uint64, tag = "9")]
 	pub min_final_cltv_expiry_delta: u64,
 	/// The hex-encoded 32-byte payment secret.
-	#[prost(string, tag = "9")]
+	#[prost(string, tag = "10")]
 	pub payment_secret: ::prost::alloc::string::String,
 	/// Route hints for finding a path to the payee.
-	#[prost(message, repeated, tag = "10")]
+	#[prost(message, repeated, tag = "11")]
 	pub route_hints: ::prost::alloc::vec::Vec<super::types::Bolt11RouteHint>,
 	/// Features advertised in the invoice, keyed by the signaled BOLT feature bit.
-	#[prost(btree_map = "uint32, message", tag = "11")]
+	#[prost(btree_map = "uint32, message", tag = "12")]
 	pub features: ::prost::alloc::collections::BTreeMap<u32, super::types::Feature>,
 	/// The currency or network (e.g., "bitcoin", "testnet", "signet", "regtest").
-	#[prost(string, tag = "12")]
+	#[prost(string, tag = "13")]
 	pub currency: ::prost::alloc::string::String,
 	/// The payment metadata, hex-encoded. Only present if the invoice includes payment metadata.
-	#[prost(string, optional, tag = "13")]
+	#[prost(string, optional, tag = "14")]
 	pub payment_metadata: ::core::option::Option<::prost::alloc::string::String>,
 	/// Whether the invoice has expired.
 	#[prost(bool, tag = "15")]

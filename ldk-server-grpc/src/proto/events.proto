@@ -2,17 +2,17 @@ syntax = "proto3";
 import "types.proto";
 package events;
 
-// EventEnvelope wraps different event types in a single message to be used by EventPublisher.
+// Each message on an event subscription carries one node event.
 message EventEnvelope {
   oneof event {
-    PaymentReceived payment_received = 2;
-    PaymentSuccessful payment_successful = 3;
-    PaymentFailed payment_failed = 4;
-    PaymentForwarded payment_forwarded = 6;
-    PaymentClaimable payment_claimable = 7;
-    ChannelStateChanged channel_state_changed = 8;
-    SpliceNegotiated splice_negotiated = 9;
-    SpliceNegotiationFailed splice_negotiation_failed = 10;
+    PaymentReceived payment_received = 1;
+    PaymentSuccessful payment_successful = 2;
+    PaymentFailed payment_failed = 3;
+    PaymentForwarded payment_forwarded = 4;
+    PaymentClaimable payment_claimable = 5;
+    ChannelStateChanged channel_state_changed = 6;
+    SpliceNegotiated splice_negotiated = 7;
+    SpliceNegotiationFailed splice_negotiation_failed = 8;
   }
 }
 
