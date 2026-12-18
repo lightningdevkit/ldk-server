@@ -1310,26 +1310,27 @@ pub mod bolt11_invoice_description {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[cfg_attr(feature = "serde", serde(default))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct RouteParametersConfig {
 	/// The maximum total fees, in millisatoshi, that may accrue during route finding.
-	/// Defaults to 1% of the payment amount + 50 sats
+	/// Defaults to 1% of the payment amount + 50 sats.
 	#[prost(uint64, optional, tag = "1")]
 	pub max_total_routing_fee_msat: ::core::option::Option<u64>,
 	/// The maximum total CLTV delta we accept for the route.
 	/// Defaults to 1008.
-	#[prost(uint32, tag = "2")]
-	pub max_total_cltv_expiry_delta: u32,
+	#[prost(uint32, optional, tag = "2")]
+	pub max_total_cltv_expiry_delta: ::core::option::Option<u32>,
 	/// The maximum number of paths that may be used by (MPP) payments.
 	/// Defaults to 10.
-	#[prost(uint32, tag = "3")]
-	pub max_path_count: u32,
+	#[prost(uint32, optional, tag = "3")]
+	pub max_path_count: ::core::option::Option<u32>,
 	/// Selects the maximum share of a channel's total capacity which will be
 	/// sent over a channel, as a power of 1/2.
 	/// Default value: 2
-	#[prost(uint32, tag = "4")]
-	pub max_channel_saturation_power_of_half: u32,
+	#[prost(uint32, optional, tag = "4")]
+	pub max_channel_saturation_power_of_half: ::core::option::Option<u32>,
 }
 /// Routing fees for a channel as part of the network graph.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

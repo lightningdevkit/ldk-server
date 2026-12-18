@@ -339,6 +339,11 @@ See [Pagination](#pagination) below for how to page through results.
 | `DecodeInvoice`           | Decode a BOLT11 invoice and return its parsed fields |
 | `DecodeOffer`             | Decode a BOLT12 offer and return its parsed fields   |
 
+Set only the routing limits you need in `route_parameters`. For example,
+`route_parameters { max_total_routing_fee_msat: 50000 }` caps fees at 50 sats.
+Omitted fields use LDK defaults. The default fee cap is 1% of the payment amount + 50 sats.
+An explicitly encoded zero is honored.
+
 ### Event Streaming
 
 | RPC                         | Description                                                                 |

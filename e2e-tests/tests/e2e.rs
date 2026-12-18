@@ -1380,7 +1380,10 @@ async fn test_payment_preflight_probes() {
 		.bolt11_send_probes(Bolt11SendProbesRequest {
 			invoice: fixed_invoice.invoice,
 			amount_msat: None,
-			route_parameters: None,
+			route_parameters: Some(ldk_server_grpc::types::RouteParametersConfig {
+				max_total_routing_fee_msat: Some(50_000),
+				..Default::default()
+			}),
 		})
 		.await
 		.unwrap();

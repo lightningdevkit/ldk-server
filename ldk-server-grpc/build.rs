@@ -50,6 +50,10 @@ fn generate_protos() {
 		)
 		.type_attribute(".", "#[cfg_attr(feature = \"serde\", serde(rename_all = \"snake_case\"))]")
 		.message_attribute(".", "#[cfg_attr(feature = \"serde\", serde(default))]")
+		.message_attribute(
+			"types.RouteParametersConfig",
+			"#[cfg_attr(feature = \"serde\", serde(deny_unknown_fields))]",
+		)
 		.field_attribute(
 			"types.Bolt11.secret",
 			"#[cfg_attr(feature = \"serde\", serde(serialize_with = \"crate::serde_utils::serialize_opt_bytes_hex\"))]",

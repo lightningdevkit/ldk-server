@@ -56,7 +56,7 @@ fn route_parameters_config_schema() -> Value {
 		"properties": {
 			"max_total_routing_fee_msat": {
 				"type": "integer",
-				"description": "Maximum total routing fee in millisatoshis. Defaults to 1% of payment + 50 sats"
+				"description": "Maximum total routing fee in millisatoshis. Defaults to 1% of the payment amount + 50 sats"
 			},
 			"max_total_cltv_expiry_delta": {
 				"type": "integer",
