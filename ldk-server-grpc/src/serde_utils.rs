@@ -113,7 +113,7 @@ mod tests {
 			(Some(i32::MAX), json!("UNKNOWN")),
 		] {
 			let event = PaymentFailed { reason, ..Default::default() };
-			assert_eq!(serde_json::to_value(event).unwrap()["reason"], expected);
+			assert_eq!(serde_json::to_value(event).unwrap().get("reason"), Some(&expected));
 		}
 	}
 }

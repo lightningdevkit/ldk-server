@@ -539,7 +539,9 @@ fn main() {
 										.collect();
 									event_envelope::Event::PaymentReceived(events::PaymentReceived {
 										payment_id: payment_id.to_string(),
-										payment: Some(payment),
+										payment_hash: payment_hash.to_string(),
+										amount_msat,
+										payment,
 										custom_records,
 									})
 								},
@@ -551,7 +553,7 @@ fn main() {
 								metrics.update_all_balances(&event_node);
 							}
 						},
-						Event::PaymentSuccessful { payment_id, payment_preimage, bolt12_invoice, .. } => {
+						Event::PaymentSuccessful { payment_id, payment_hash, payment_preimage, fee_paid_msat, bolt12_invoice } => {
 							send_payment_event(&payment_id,
 								move |payment| {
 									let payment_preimage = payment_preimage.map(|p| p.to_string());
@@ -560,7 +562,9 @@ fn main() {
 									});
 									event_envelope::Event::PaymentSuccessful(events::PaymentSuccessful {
 										payment_id: payment_id.to_string(),
-										payment: Some(payment),
+										payment_hash: payment_hash.to_string(),
+										fee_paid_msat,
+										payment,
 										payment_preimage,
 										bolt12_invoice,
 									})
@@ -572,19 +576,19 @@ fn main() {
 								metrics.update_all_balances(&event_node);
 							}
 						},
-						Event::PaymentFailed {payment_id, reason, ..} => {
-							let proto_reason = reason.as_ref().map(payment_failure_reason_to_proto);
+						Event::PaymentFailed { payment_id, payment_hash, reason } => {
 							send_payment_event(&payment_id,
 								move |payment| event_envelope::Event::PaymentFailed(events::PaymentFailed {
 									payment_id: payment_id.to_string(),
-									payment: Some(payment),
-									reason: proto_reason.map(|r| r as i32),
+									payment_hash: payment_hash.map(|hash| hash.to_string()),
+									payment,
+									reason: reason.as_ref().map(|r| payment_failure_reason_to_proto(r).into()),
 								}),
 								&event_node,
 								&event_sender);
 
 						},
-						Event::PaymentClaimable { payment_id, custom_records, claim_deadline, claimable_amount_msat, .. } => {
+						Event::PaymentClaimable { payment_id, payment_hash, custom_records, claim_deadline, claimable_amount_msat } => {
 							send_payment_event(
 								&payment_id,
 								|payment| {
@@ -595,6 +599,7 @@ fn main() {
 											claim_deadline,
 											claimable_amount_msat,
 											payment_id.to_string(),
+											payment_hash.to_string(),
 										),
 									)
 								},
@@ -926,32 +931,22 @@ fn build_node(
 }
 
 fn send_payment_event(
-	payment_id: &PaymentId, payment_to_event: impl FnOnce(Payment) -> event_envelope::Event,
-	event_node: &Node, event_sender: &broadcast::Sender<EventEnvelope>,
+	payment_id: &PaymentId,
+	payment_to_event: impl FnOnce(Option<Payment>) -> event_envelope::Event, event_node: &Node,
+	event_sender: &broadcast::Sender<EventEnvelope>,
 ) {
-	if event_sender.receiver_count() == 0 {
-		debug!("No event subscribers connected, skipping payment event");
-		if let Err(e) = event_node.event_handled() {
-			error!("Failed to mark event as handled: {e}");
+	if event_sender.receiver_count() > 0 {
+		let payment = match event_node.payment(payment_id) {
+			Ok(details) => details.map(payment_to_proto),
+			Err(e) => {
+				error!("Failed to read payment snapshot for {payment_id}: {e}");
+				None
+			},
+		};
+		let event = payment_to_event(payment);
+		if let Err(e) = event_sender.send(EventEnvelope { event: Some(event) }) {
+			debug!("No event subscribers connected, skipping event: {e}");
 		}
-		return;
-	}
-
-	match event_node.payment(payment_id) {
-		Ok(Some(payment_details)) => {
-			let payment = payment_to_proto(payment_details);
-
-			let event = payment_to_event(payment);
-			if let Err(e) = event_sender.send(EventEnvelope { event: Some(event) }) {
-				debug!("No event subscribers connected, skipping event: {e}");
-			}
-		},
-		Ok(None) => {
-			error!("Unable to find payment with payment ID: {payment_id}");
-		},
-		Err(e) => {
-			error!("Failed to retrieve payment with payment ID {payment_id}: {e}");
-		},
 	}
 	if let Err(e) = event_node.event_handled() {
 		error!("Failed to mark event as handled: {e}");
@@ -1158,14 +1153,15 @@ fn closure_reason_details(
 }
 
 fn build_payment_claimable_proto(
-	payment: Payment, custom_records: &[CustomTlvRecord], claim_deadline: Option<u32>,
-	claimable_amount_msat: u64, payment_id: String,
+	payment: Option<Payment>, custom_records: &[CustomTlvRecord], claim_deadline: Option<u32>,
+	claimable_amount_msat: u64, payment_id: String, payment_hash: String,
 ) -> events::PaymentClaimable {
 	let proto_custom_records: Vec<_> =
 		custom_records.iter().map(node_to_proto_custom_tlv).collect();
 	events::PaymentClaimable {
 		payment_id,
-		payment: Some(payment),
+		payment_hash,
+		payment,
 		custom_records: proto_custom_records,
 		claim_deadline,
 		claimable_amount_msat,
@@ -1343,22 +1339,63 @@ mod tests {
 	}
 
 	#[test]
+	fn payment_event_reaches_subscriber_without_history() {
+		let dir = test_network_dir("payment-event");
+		let node = Builder::new()
+			.set_network(ldk_node::bitcoin::Network::Regtest)
+			.set_storage_dir_path(dir.to_str().unwrap().to_owned())
+			.build(ldk_node::entropy::NodeEntropy::from_seed_bytes([1; 64]))
+			.unwrap();
+		let (sender, mut receiver) = broadcast::channel(1);
+		let id = PaymentId([2; 32]);
+
+		send_payment_event(
+			&id,
+			|payment| {
+				event_envelope::Event::PaymentClaimable(build_payment_claimable_proto(
+					payment,
+					&[],
+					None,
+					42_000,
+					id.to_string(),
+					"03".repeat(32),
+				))
+			},
+			&node,
+			&sender,
+		);
+		let Some(event_envelope::Event::PaymentClaimable(event)) =
+			receiver.try_recv().unwrap().event
+		else {
+			panic!("expected claimable payment");
+		};
+		assert_eq!(event.payment_id, id.to_string());
+		assert_eq!(event.claimable_amount_msat, 42_000);
+		assert!(event.payment.is_none());
+		assert!(event.claim_deadline.is_none());
+		drop(node);
+		fs::remove_dir_all(dir).unwrap();
+	}
+
+	#[test]
 	fn payment_claimable_proto_preserves_event_fields() {
-		let payment = ldk_server_grpc::types::Payment::default();
 		let records = vec![
 			CustomTlvRecord { type_num: 65537, value: vec![1, 2, 3] },
 			CustomTlvRecord { type_num: 65538, value: Vec::new() },
 		];
 		let proto = build_payment_claimable_proto(
-			payment,
+			None,
 			&records,
 			Some(800_000),
 			42_123,
 			"abc123".to_string(),
+			"123abc".to_string(),
 		);
 		let encoded = proto.encode_to_vec();
 		let proto = events::PaymentClaimable::decode(encoded.as_slice()).unwrap();
 		assert_eq!(proto.payment_id, "abc123");
+		assert_eq!(proto.payment_hash, "123abc");
+		assert!(proto.payment.is_none());
 		assert_eq!(proto.claim_deadline, Some(800_000));
 		assert_eq!(proto.claimable_amount_msat, 42_123);
 		assert_eq!(proto.custom_records.len(), 2);

@@ -1337,12 +1337,15 @@ async fn test_cli_bolt11_send() {
 	let Some(Event::PaymentSuccessful(successful)) = &event_a.event else {
 		panic!("expected PaymentSuccessful");
 	};
+	assert_eq!(successful.payment_hash, invoice_resp.payment_hash);
 	assert_eq!(successful.payment.as_ref().unwrap().payment_id, send_payment_id);
 
 	let event_b = wait_for_event(&mut events_b, |e| matches!(e, Event::PaymentReceived(_))).await;
 	let Some(Event::PaymentReceived(received)) = &event_b.event else {
 		panic!("expected PaymentReceived");
 	};
+	assert_eq!(received.payment_hash, invoice_resp.payment_hash);
+	assert_eq!(received.amount_msat, 10_000_000);
 	assert!(!received.payment.as_ref().unwrap().payment_id.is_empty());
 }
 
@@ -2378,18 +2381,24 @@ async fn test_hodl_invoice_claim() {
 		let Some(Event::PaymentClaimable(claimable_event)) = &claimable.event else {
 			panic!("expected PaymentClaimable");
 		};
-		assert!(claimable_event.claim_deadline.is_some());
+		assert!(
+			u64::from(claimable_event.claim_deadline.unwrap())
+				> bitcoind.bitcoind.client.get_block_count().unwrap().0
+		);
 		assert!(!claimable_event.payment_id.is_empty());
 
+		assert_eq!(claimable_event.payment_hash, payment_hash_hex);
 		assert_eq!(claimable_event.claimable_amount_msat, 10_000_000);
 
 		let channels = server_b.client().list_channels(ListChannelsRequest {}).await.unwrap();
 		let pending_htlcs = &channels.channels[0].pending_inbound_htlcs;
-		assert!(
-			pending_htlcs
-				.iter()
-				.any(|htlc| htlc.payment_hash == payment_hash_hex && htlc.amount_msat == 10_000_000),
-			"held payment missing from pending inbound HTLCs: {pending_htlcs:?}"
+		let htlc = pending_htlcs
+			.iter()
+			.find(|htlc| htlc.payment_hash == payment_hash_hex && htlc.amount_msat == 10_000_000)
+			.expect("held payment missing from pending inbound HTLCs");
+		assert_eq!(
+			claimable_event.claim_deadline.unwrap(),
+			htlc.cltv_expiry - ldk_node::lightning::chain::channelmonitor::HTLC_FAIL_BACK_BUFFER
 		);
 
 		if *try_wrong_preimage {
@@ -2571,7 +2580,10 @@ async fn test_jit_hodl_invoice_claim() {
 	let Some(Event::PaymentClaimable(claimable_event)) = &claimable.event else {
 		panic!("expected PaymentClaimable");
 	};
-	assert!(claimable_event.claim_deadline.is_some());
+	assert!(
+		u64::from(claimable_event.claim_deadline.unwrap())
+			> bitcoind.bitcoind.client.get_block_count().unwrap().0
+	);
 	assert!(!claimable_event.payment_id.is_empty());
 
 	// Before claiming, both the event and the pending payment report the amount net of the
@@ -2665,7 +2677,10 @@ async fn test_jit_hodl_invoice_fail() {
 	let Some(Event::PaymentClaimable(claimable_event)) = &claimable.event else {
 		panic!("expected PaymentClaimable");
 	};
-	assert!(claimable_event.claim_deadline.is_some());
+	assert!(
+		u64::from(claimable_event.claim_deadline.unwrap())
+			> bitcoind.bitcoind.client.get_block_count().unwrap().0
+	);
 	assert!(!claimable_event.payment_id.is_empty());
 
 	run_cli(&server_c, &["bolt11-fail-for-id", &claimable_event.payment_id]);

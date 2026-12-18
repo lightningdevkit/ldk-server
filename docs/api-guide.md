@@ -378,9 +378,10 @@ events below. `SubscribePaymentEvents` delivers only `PaymentReceived`, `Payment
 
 Events are broadcast to all currently connected subscribers. The server uses a bounded broadcast
 channel (capacity 1024), so a slow subscriber that falls behind will miss events. Disconnected
-clients also miss events and receive only new events after reconnecting. If the server cannot read
-data required to construct a payment event, it logs the error and skips that event so the event
-queue can continue processing.
+clients also miss events and receive only new events after reconnecting.
+
+Payment events carry the fields supplied by LDK Node. The additional `payment` snapshot is
+present when the server can read the current payment record.
 
 Use events as notifications. After reconnecting, reconcile recoverable state with APIs such as
 `GetPaymentDetails`, `ListPayments`, `ListForwardedPayments`, and `ListChannels`. Some event fields
@@ -419,22 +420,21 @@ optional Basic Auth. See [Configuration](configuration.md#metrics) for setup.
 
 Subscribe with `SubscribeEvents` before you send a BOLT 12 payment. Events are not replayed.
 
-When `PaymentSuccessful` arrives, retain its `payment_id`, `payment_preimage`, and
-`bolt12_invoice`. Pass these values to `Bolt12CreatePayerProof`. The request can also select the
-optional invoice fields that the proof discloses. Payment history APIs cannot recover all the
-inputs required to create a proof if this event is missed. Save these values before processing
-other events.
+Save the `PaymentSuccessful` event before processing other events. To create a payer proof,
+the receipt must contain both `payment_preimage` and `bolt12_invoice`. Pass them and the
+`payment_id` to `Bolt12CreatePayerProof`. The request can also select the optional invoice
+fields that the proof discloses. Payment history APIs cannot recover all the proof inputs.
 
 With the CLI, `pay --wait` subscribes before sending and prints the full `PaymentSuccessful`
 event on success. Save its JSON output to retain the proof inputs:
 
 ```bash
-ldk-server-cli pay --wait "$OFFER" > payment-receipt.json
-ldk-server-cli bolt12-create-payer-proof \
-  "$(jq -r '.payment_id' payment-receipt.json)" \
-  "$(jq -r '.payment_preimage' payment-receipt.json)" \
-  "$(jq -r '.bolt12_invoice' payment-receipt.json)" \
-  --include-offer-description --include-invoice-amount
+ldk-server-cli pay --wait "$OFFER" > payment-receipt.json &&
+  payment_id=$(jq -er '.payment_id' payment-receipt.json) &&
+  preimage=$(jq -er '.payment_preimage' payment-receipt.json) &&
+  invoice=$(jq -er '.bolt12_invoice' payment-receipt.json) &&
+  ldk-server-cli bolt12-create-payer-proof "$payment_id" "$preimage" "$invoice" \
+    --include-offer-description --include-invoice-amount
 ```
 
 Run proof creation against the same node that made the payment. The receipt file is saved by
@@ -455,7 +455,7 @@ Hodl invoices allow you to inspect and conditionally accept incoming payments:
    more blocks until the held HTLC expires, giving you more time to obtain the preimage.
 3. **Handle each payment:** Save the payment ID from each `PaymentClaimable` event. A payer can pay
    the same invoice more than once. Each payment has a separate event and payment ID.
-4. **Decide before `claim_deadline`:**
+4. **Resolve the payment promptly, before `claim_deadline` when supplied:**
     - **Accept an expected payment:** Check the event's `claimable_amount_msat` against the amount
       you expect. For an invoice received via a JIT channel, this amount is net of the fee the
       LSP withheld for opening the channel, so compare it against what you expect to receive
