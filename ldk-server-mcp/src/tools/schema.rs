@@ -15,30 +15,31 @@ fn bolt11_invoice_description_schema() -> Value {
 	json!({
 		"type": "object",
 		"description": "Invoice description (mutually exclusive direct text or SHA-256 hash of a longer description)",
+		"additionalProperties": false,
 		"properties": {
 			"kind": {
 				"oneOf": [
 					{
 						"type": "object",
+						"additionalProperties": false,
 						"properties": {
 							"direct": {
 								"type": "string",
 								"description": "The description text to include directly in the invoice"
 							}
 						},
-						"required": ["direct"],
-						"additionalProperties": false
+						"required": ["direct"]
 					},
 					{
 						"type": "object",
+						"additionalProperties": false,
 						"properties": {
 							"hash": {
 								"type": "string",
 								"description": "SHA-256 hash of the description, hex-encoded"
 							}
 						},
-						"required": ["hash"],
-						"additionalProperties": false
+						"required": ["hash"]
 					}
 				]
 			}
@@ -51,6 +52,7 @@ fn route_parameters_config_schema() -> Value {
 	json!({
 		"type": "object",
 		"description": "Routing and pathfinding constraints",
+		"additionalProperties": false,
 		"properties": {
 			"max_total_routing_fee_msat": {
 				"type": "integer",
@@ -77,6 +79,7 @@ fn channel_config_schema() -> Value {
 	json!({
 		"type": "object",
 		"description": "Forwarding fee, CLTV delta, and dust-HTLC configuration for the channel",
+		"additionalProperties": false,
 		"properties": {
 			"forwarding_fee_proportional_millionths": {
 				"type": "integer",
@@ -104,25 +107,25 @@ fn channel_config_schema() -> Value {
 				"oneOf": [
 					{
 						"type": "object",
+						"additionalProperties": false,
 						"properties": {
 							"fixed_limit_msat": {
 								"type": "integer",
 								"description": "Fixed exposure limit in millisatoshis"
 							}
 						},
-						"required": ["fixed_limit_msat"],
-						"additionalProperties": false
+						"required": ["fixed_limit_msat"]
 					},
 					{
 						"type": "object",
+						"additionalProperties": false,
 						"properties": {
 							"fee_rate_multiplier": {
 								"type": "integer",
 								"description": "Multiplier on the on-chain sweep feerate"
 							}
 						},
-						"required": ["fee_rate_multiplier"],
-						"additionalProperties": false
+						"required": ["fee_rate_multiplier"]
 					}
 				]
 			}
@@ -140,6 +143,7 @@ fn page_token_schema() -> Value {
 pub fn create_macaroon_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"name": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_-]+$"},
 			"permissions": {"type": "array", "minItems": 1, "items": {
@@ -151,36 +155,38 @@ pub fn create_macaroon_schema() -> Value {
 }
 
 pub fn list_macaroons_schema() -> Value {
-	json!({"type": "object", "properties": {}, "required": []})
+	json!({"type": "object", "additionalProperties": false, "properties": {}, "required": []})
 }
 
 pub fn revoke_macaroon_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {"id": {"type": "string", "pattern": "^[0-9a-fA-F]{32}$"}},
 		"required": ["id"]
 	})
 }
 
 pub fn get_permissions_schema() -> Value {
-	json!({"type": "object", "properties": {}, "required": []})
+	json!({"type": "object", "additionalProperties": false, "properties": {}, "required": []})
 }
 
 pub fn get_node_info_schema() -> Value {
-	json!({ "type": "object", "properties": {}, "required": [] })
+	json!({ "type": "object", "additionalProperties": false, "properties": {}, "required": [] })
 }
 
 pub fn get_balances_schema() -> Value {
-	json!({ "type": "object", "properties": {}, "required": [] })
+	json!({ "type": "object", "additionalProperties": false, "properties": {}, "required": [] })
 }
 
 pub fn onchain_receive_schema() -> Value {
-	json!({ "type": "object", "properties": {}, "required": [] })
+	json!({ "type": "object", "additionalProperties": false, "properties": {}, "required": [] })
 }
 
 pub fn onchain_send_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"address": {
 				"type": "string",
@@ -206,6 +212,7 @@ pub fn onchain_send_schema() -> Value {
 pub fn onchain_bump_fee_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"payment_id": {
 				"type": "string",
@@ -225,6 +232,7 @@ pub fn onchain_bump_fee_schema() -> Value {
 pub fn bolt11_receive_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"amount_msat": {
 				"type": "integer",
@@ -243,6 +251,7 @@ pub fn bolt11_receive_schema() -> Value {
 pub fn bolt11_receive_for_hash_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"amount_msat": {
 				"type": "integer",
@@ -271,6 +280,7 @@ pub fn bolt11_receive_for_hash_schema() -> Value {
 pub fn bolt11_claim_for_id_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"payment_id": {
 				"type": "string",
@@ -288,6 +298,7 @@ pub fn bolt11_claim_for_id_schema() -> Value {
 pub fn bolt11_fail_for_id_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"payment_id": {
 				"type": "string",
@@ -301,6 +312,7 @@ pub fn bolt11_fail_for_id_schema() -> Value {
 pub fn bolt11_receive_via_jit_channel_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"amount_msat": {
 				"type": "integer",
@@ -319,6 +331,7 @@ pub fn bolt11_receive_via_jit_channel_schema() -> Value {
 pub fn bolt11_receive_variable_amount_via_jit_channel_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"description": bolt11_invoice_description_schema(),
 			"expiry_secs": {
@@ -333,6 +346,7 @@ pub fn bolt11_receive_variable_amount_via_jit_channel_schema() -> Value {
 pub fn bolt11_receive_via_jit_channel_for_hash_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"amount_msat": {
 				"type": "integer",
@@ -355,6 +369,7 @@ pub fn bolt11_receive_via_jit_channel_for_hash_schema() -> Value {
 pub fn bolt11_receive_variable_amount_via_jit_channel_for_hash_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"description": bolt11_invoice_description_schema(),
 			"expiry_secs": {
@@ -373,6 +388,7 @@ pub fn bolt11_receive_variable_amount_via_jit_channel_for_hash_schema() -> Value
 pub fn bolt11_send_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"invoice": {
 				"type": "string",
@@ -391,6 +407,7 @@ pub fn bolt11_send_schema() -> Value {
 pub fn bolt11_send_probes_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"invoice": {
 				"type": "string",
@@ -409,6 +426,7 @@ pub fn bolt11_send_probes_schema() -> Value {
 pub fn bolt11_send_underpaying_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"invoice": {
 				"type": "string",
@@ -427,6 +445,7 @@ pub fn bolt11_send_underpaying_schema() -> Value {
 pub fn bolt12_receive_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"description": {
 				"type": "string",
@@ -451,6 +470,7 @@ pub fn bolt12_receive_schema() -> Value {
 pub fn bolt12_send_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"offer": {
 				"type": "string",
@@ -477,6 +497,7 @@ pub fn bolt12_send_schema() -> Value {
 pub fn bolt12_send_refund_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"amount_msat": {
 				"type": "integer",
@@ -503,6 +524,7 @@ pub fn bolt12_send_refund_schema() -> Value {
 pub fn bolt12_receive_refund_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"refund": {
 				"type": "string",
@@ -516,6 +538,7 @@ pub fn bolt12_receive_refund_schema() -> Value {
 pub fn bolt12_create_payer_proof_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"payment_id": {
 				"type": "string",
@@ -532,6 +555,7 @@ pub fn bolt12_create_payer_proof_schema() -> Value {
 			"options": {
 				"type": "object",
 				"description": "Controls which optional invoice fields the proof discloses",
+				"additionalProperties": false,
 				"properties": {
 					"note": {
 						"type": "string",
@@ -568,6 +592,7 @@ pub fn bolt12_create_payer_proof_schema() -> Value {
 pub fn spontaneous_send_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"amount_msat": {
 				"type": "integer",
@@ -576,6 +601,19 @@ pub fn spontaneous_send_schema() -> Value {
 			"node_id": {
 				"type": "string",
 				"description": "The hex-encoded public key of the destination node"
+			},
+			"custom_tlvs": {
+				"type": "array",
+				"description": "Custom TLV records included in the payment",
+				"items": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"type_num": {"type": "integer"},
+						"value": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 255}}
+					},
+					"required": ["type_num", "value"]
+				}
 			},
 			"route_parameters": route_parameters_config_schema(),
 			"preimage": {
@@ -590,6 +628,7 @@ pub fn spontaneous_send_schema() -> Value {
 pub fn spontaneous_send_probes_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"amount_msat": {
 				"type": "integer",
@@ -607,6 +646,7 @@ pub fn spontaneous_send_probes_schema() -> Value {
 pub fn unified_send_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"uri": {
 				"type": "string",
@@ -625,6 +665,7 @@ pub fn unified_send_schema() -> Value {
 pub fn open_channel_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"node_pubkey": {
 				"type": "string",
@@ -667,6 +708,7 @@ pub fn open_channel_schema() -> Value {
 pub fn splice_in_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"user_channel_id": {
 				"type": "string",
@@ -696,6 +738,7 @@ pub fn splice_in_schema() -> Value {
 pub fn splice_out_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"user_channel_id": {
 				"type": "string",
@@ -730,6 +773,7 @@ pub fn splice_out_schema() -> Value {
 pub fn bump_channel_funding_fee_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"user_channel_id": {
 				"type": "string",
@@ -752,6 +796,7 @@ pub fn bump_channel_funding_fee_schema() -> Value {
 pub fn close_channel_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"user_channel_id": {
 				"type": "string",
@@ -769,6 +814,7 @@ pub fn close_channel_schema() -> Value {
 pub fn force_close_channel_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"user_channel_id": {
 				"type": "string",
@@ -788,12 +834,13 @@ pub fn force_close_channel_schema() -> Value {
 }
 
 pub fn list_channels_schema() -> Value {
-	json!({ "type": "object", "properties": {}, "required": [] })
+	json!({ "type": "object", "additionalProperties": false, "properties": {}, "required": [] })
 }
 
 pub fn update_channel_config_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"user_channel_id": {
 				"type": "string",
@@ -812,6 +859,7 @@ pub fn update_channel_config_schema() -> Value {
 pub fn list_payments_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"page_token": page_token_schema()
 		},
@@ -822,6 +870,7 @@ pub fn list_payments_schema() -> Value {
 pub fn get_payment_details_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"payment_id": {
 				"type": "string",
@@ -835,6 +884,7 @@ pub fn get_payment_details_schema() -> Value {
 pub fn get_forwarded_payment_details_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"forwarded_payment_id": {
 				"type": "string",
@@ -848,6 +898,7 @@ pub fn get_forwarded_payment_details_schema() -> Value {
 pub fn get_forwarded_payment_tracking_mode_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {},
 		"required": []
 	})
@@ -856,6 +907,7 @@ pub fn get_forwarded_payment_tracking_mode_schema() -> Value {
 pub fn get_channel_forwarding_stats_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"channel_id": {
 				"type": "string",
@@ -869,6 +921,7 @@ pub fn get_channel_forwarding_stats_schema() -> Value {
 pub fn list_channel_forwarding_stats_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"page_token": page_token_schema()
 		},
@@ -879,6 +932,7 @@ pub fn list_channel_forwarding_stats_schema() -> Value {
 pub fn list_channel_pair_forwarding_stats_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"page_token": page_token_schema()
 		},
@@ -889,6 +943,7 @@ pub fn list_channel_pair_forwarding_stats_schema() -> Value {
 pub fn list_forwarded_payments_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"page_token": page_token_schema()
 		},
@@ -899,6 +954,7 @@ pub fn list_forwarded_payments_schema() -> Value {
 pub fn connect_peer_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"node_pubkey": {
 				"type": "string",
@@ -920,6 +976,7 @@ pub fn connect_peer_schema() -> Value {
 pub fn disconnect_peer_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"node_pubkey": {
 				"type": "string",
@@ -931,12 +988,13 @@ pub fn disconnect_peer_schema() -> Value {
 }
 
 pub fn list_peers_schema() -> Value {
-	json!({ "type": "object", "properties": {}, "required": [] })
+	json!({ "type": "object", "additionalProperties": false, "properties": {}, "required": [] })
 }
 
 pub fn decode_invoice_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"invoice": {
 				"type": "string",
@@ -950,6 +1008,7 @@ pub fn decode_invoice_schema() -> Value {
 pub fn decode_offer_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"offer": {
 				"type": "string",
@@ -963,6 +1022,7 @@ pub fn decode_offer_schema() -> Value {
 pub fn sign_message_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"message": {
 				"type": "string",
@@ -976,6 +1036,7 @@ pub fn sign_message_schema() -> Value {
 pub fn verify_signature_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"message": {
 				"type": "string",
@@ -995,16 +1056,17 @@ pub fn verify_signature_schema() -> Value {
 }
 
 pub fn export_pathfinding_scores_schema() -> Value {
-	json!({ "type": "object", "properties": {}, "required": [] })
+	json!({ "type": "object", "additionalProperties": false, "properties": {}, "required": [] })
 }
 
 pub fn graph_list_channels_schema() -> Value {
-	json!({ "type": "object", "properties": {}, "required": [] })
+	json!({ "type": "object", "additionalProperties": false, "properties": {}, "required": [] })
 }
 
 pub fn graph_get_channel_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"short_channel_id": {
 				"type": "integer",
@@ -1016,12 +1078,13 @@ pub fn graph_get_channel_schema() -> Value {
 }
 
 pub fn graph_list_nodes_schema() -> Value {
-	json!({ "type": "object", "properties": {}, "required": [] })
+	json!({ "type": "object", "additionalProperties": false, "properties": {}, "required": [] })
 }
 
 pub fn graph_get_node_schema() -> Value {
 	json!({
 		"type": "object",
+		"additionalProperties": false,
 		"properties": {
 			"node_id": {
 				"type": "string",

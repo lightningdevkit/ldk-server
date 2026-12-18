@@ -503,6 +503,38 @@ fn test_tools_call_invalid_arguments_is_tool_error() {
 }
 
 #[test]
+fn unknown_arguments_fail_before_the_rpc() {
+	let mut proc = McpProcess::spawn();
+	for (name, arguments, field) in [
+		(
+			"bolt11_claim_for_id",
+			json!({"payment_id": "00".repeat(32), "preimage": "11".repeat(32), "claimable_amount_msat": 1000}),
+			"claimable_amount_msat",
+		),
+		(
+			"bolt11_receive_via_jit_channel",
+			json!({"amount_msat": 1000, "max_total_lsp_fee_limit_msat": 1}),
+			"max_total_lsp_fee_limit_msat",
+		),
+		(
+			"bolt11_send",
+			json!({"invoice": "invoice", "route_parameters": {"fee_limit": 1}}),
+			"fee_limit",
+		),
+		("get_node_info", json!({"unused": true}), "unused"),
+	] {
+		proc.send(&json!({
+			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": {"name": name, "arguments": arguments}
+		}));
+		let resp = proc.recv();
+		assert_eq!(resp["result"]["isError"], true);
+		let text = resp["result"]["content"][0]["text"].as_str().unwrap();
+		assert!(text.starts_with("Invalid params:") && text.contains(field), "{text}");
+	}
+}
+
+#[test]
 fn test_tools_call_unreachable_server() {
 	let mut proc = McpProcess::spawn();
 
