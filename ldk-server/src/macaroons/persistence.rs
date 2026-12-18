@@ -41,7 +41,6 @@ pub(super) struct StoredRoot {
 	#[serde(rename = "key")]
 	pub(super) secret: String,
 	pub(super) permissions: Vec<String>,
-	#[serde(default)]
 	pub(super) caveats: Vec<String>,
 }
 
