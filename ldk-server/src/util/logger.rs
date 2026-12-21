@@ -319,7 +319,7 @@ fn is_rotated_log_timestamp(suffix: &str) -> bool {
 			.is_ok_and(|parsed| parsed.format(ROTATED_LOG_TIMESTAMP_FORMAT).to_string() == suffix)
 }
 
-/// Wrapper to allow Arc<ServerLogger> to implement Log trait
+/// Delegates `Log` calls to the wrapped `Arc<ServerLogger>`.
 struct LoggerWrapper(Arc<ServerLogger>);
 
 impl Log for LoggerWrapper {
