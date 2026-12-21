@@ -236,6 +236,14 @@ a channel just-in-time when the invoice is paid.
 | `Bolt12ReceiveRefund`    | Request an incoming payment for a BOLT12 refund                         |
 | `Bolt12CreatePayerProof` | Create a BOLT 12 payer proof from a successful payment                  |
 
+`Bolt12Receive` has no separate JIT variant. If an LSPS2-capable LSP is configured (see
+[`[[liquidity.lsps_client]]`](configuration.md#liquiditylsps_client)), the node decides each time a
+payer requests an invoice for the offer: if its existing channels can receive the amount, they are
+used; otherwise the payment is received through a JIT channel. The LSP's opening fee is then
+deducted from the amount received and reported as `counterparty_skimmed_fee_msat` on the payment.
+If neither can receive the amount, the invoice request is rejected. Refunds are never received
+through JIT channels.
+
 ### Spontaneous and Unified Send
 
 | RPC                       | Description                                                                    |
