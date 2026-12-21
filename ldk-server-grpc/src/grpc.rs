@@ -115,6 +115,11 @@ impl http_body::Body for GrpcBody {
 	type Data = Bytes;
 	type Error = std::convert::Infallible;
 
+	fn is_end_stream(&self) -> bool {
+		// Hyper must set END_STREAM on the initial headers for trailers-only errors.
+		matches!(self, Self::Empty)
+	}
+
 	fn poll_frame(
 		self: std::pin::Pin<&mut Self>, _cx: &mut std::task::Context<'_>,
 	) -> std::task::Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
@@ -316,6 +321,8 @@ pub fn parse_grpc_timeout(value: &str) -> Result<std::time::Duration, GrpcStatus
 
 #[cfg(test)]
 mod tests {
+	use http_body::Body;
+
 	use super::*;
 
 	#[test]
@@ -342,6 +349,7 @@ mod tests {
 		let response = grpc_response(GrpcBody::Unary { data: Some(data), trailers_sent: false });
 
 		assert_eq!(response.headers().get("content-length").unwrap(), expected_len.as_str());
+		assert!(!response.body().is_end_stream());
 	}
 
 	#[test]
@@ -350,13 +358,17 @@ mod tests {
 		let response = grpc_response(GrpcBody::Stream { rx, done: false });
 
 		assert!(response.headers().get("content-length").is_none());
+		assert!(!response.body().is_end_stream());
 	}
 
 	#[test]
-	fn test_grpc_error_response_sets_zero_content_length() {
+	fn test_grpc_error_response_ends_on_initial_headers() {
 		let response = grpc_error_response(GrpcStatus::new(GRPC_STATUS_INVALID_ARGUMENT, "bad"));
 
 		assert_eq!(response.headers().get("content-length").unwrap(), "0");
+		assert_eq!(response.headers()["grpc-status"], "3");
+		assert_eq!(response.headers()["grpc-message"], "bad");
+		assert!(response.body().is_end_stream());
 	}
 
 	#[test]
