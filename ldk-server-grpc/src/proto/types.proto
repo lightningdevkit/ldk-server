@@ -17,16 +17,16 @@ message Payment {
   //
   // For Lightning payments, this will only be updated for outbound payments once they
   // succeeded.
-  optional uint64 fee_paid_msat = 7;
+  optional uint64 fee_paid_msat = 4;
 
   // The direction of the payment.
-  PaymentDirection direction = 4;
+  PaymentDirection direction = 5;
 
   // The status of the payment.
-  PaymentStatus status = 5;
+  PaymentStatus status = 6;
 
   // The timestamp, in seconds since start of the UNIX epoch, when this entry was last updated.
-  uint64 latest_update_timestamp = 6;
+  uint64 latest_update_timestamp = 7;
 }
 
 // Options that control which BOLT 12 invoice fields a payer proof discloses.
@@ -71,9 +71,8 @@ message Onchain {
 
   // The classification of this transaction, written when the transaction is observed.
   //
-  // Unset for plain on-chain sends, and for payments recorded before this classification was
-  // tracked. It may also be unset for a channel transaction that could not be classified,
-  // e.g., one of a channel that resolved long before the transaction was first observed.
+  // Unset for plain on-chain sends and when the wallet could not classify a channel
+  // transaction, for example if the channel had already resolved when it was first observed.
   optional TransactionType tx_type = 3;
 }
 
@@ -246,10 +245,10 @@ message Bolt12Refund {
   //
   // **Caution**: The `payer_note` field may come from an untrusted source. To prevent potential misuse,
   // all non-printable characters will be sanitized and replaced with safe characters.
-  optional string payer_note = 5;
+  optional string payer_note = 4;
 
   // The quantity of an item requested in the offer.
-  optional uint64 quantity = 6;
+  optional uint64 quantity = 5;
 
 }
 
@@ -260,20 +259,6 @@ message Spontaneous {
 
   // The pre-image used by the payment.
   optional string preimage = 2;
-}
-
-// Limits applying to how much fee we allow an LSP to deduct from the payment amount.
-// See [`LdkChannelConfig::accept_underpaying_htlcs`] for more information.
-//
-// [`LdkChannelConfig::accept_underpaying_htlcs`]: lightning::util::config::ChannelConfig::accept_underpaying_htlcs
-message LSPFeeLimits {
-  // The maximal total amount we allow any configured LSP withhold from us when forwarding the
-  // payment.
-  optional uint64 max_total_opening_fee_msat = 1;
-
-  // The maximal proportional fee, in parts-per-million millisatoshi, we allow any configured
-  // LSP withhold from us when forwarding the payment.
-  optional uint64 max_proportional_opening_fee_ppm_msat = 2;
 }
 
 // Represents the direction of a payment.
@@ -321,7 +306,7 @@ message HtlcLocator {
   string channel_id = 1;
 
   // The `user_channel_id` for the channel.
-  // This can be unset for older serialized events or if the payment was settled on-chain.
+  // This can be unset if the payment was settled on-chain.
   optional string user_channel_id = 2;
 
   // The node id of the counterparty for this HTLC.
@@ -677,8 +662,6 @@ message Channel {
   optional uint64 inbound_htlc_maximum_msat = 30;
 
   // The current shutdown state of the channel, if any.
-  //
-  // Will be unset for objects serialized with LDK Node v0.1 and earlier.
   optional ChannelShutdownState channel_shutdown_state = 31;
 
   // The type of on-chain reserve maintained for this channel.
@@ -1120,21 +1103,21 @@ message Bolt11InvoiceDescription {
 // See https://docs.rs/lightning/0.2.0/lightning/routing/router/struct.RouteParametersConfig.html for more details on each field.
 message RouteParametersConfig {
   // The maximum total fees, in millisatoshi, that may accrue during route finding.
-  // Defaults to 1% of the payment amount + 50 sats
+  // Defaults to 1% of the payment amount + 50 sats.
   optional uint64 max_total_routing_fee_msat = 1;
 
   // The maximum total CLTV delta we accept for the route.
   // Defaults to 1008.
-  uint32 max_total_cltv_expiry_delta = 2;
+  optional uint32 max_total_cltv_expiry_delta = 2;
 
   // The maximum number of paths that may be used by (MPP) payments.
   // Defaults to 10.
-  uint32 max_path_count = 3;
+  optional uint32 max_path_count = 3;
 
   // Selects the maximum share of a channel's total capacity which will be
   // sent over a channel, as a power of 1/2.
   // Default value: 2
-  uint32 max_channel_saturation_power_of_half = 4;
+  optional uint32 max_channel_saturation_power_of_half = 4;
 }
 
 // Routing fees for a channel as part of the network graph.

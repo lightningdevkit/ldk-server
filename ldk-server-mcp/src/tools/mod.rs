@@ -53,7 +53,7 @@ type ToolHandler = for<'a> fn(
 pub struct ToolRegistry {
 	definitions: Vec<ToolDefinition>,
 	rpc_methods: HashMap<&'static str, &'static str>,
-	handlers: HashMap<&'static str, ToolHandler>,
+	handlers: HashMap<&'static str, (ToolHandler, Value)>,
 }
 
 struct ToolSpec {
@@ -94,10 +94,14 @@ impl ToolRegistry {
 	pub async fn call_tool(
 		&self, client: &LdkServerClient, name: &str, args: Value,
 	) -> Result<ToolCallResult, McpError> {
-		let Some(handler) = self.handlers.get(name) else {
+		let Some((handler, schema)) = self.handlers.get(name) else {
 			return Err(McpError::unknown_tool(name));
 		};
-		match handler(client, args).await {
+		let result = match check_argument_names(&args, schema) {
+			Ok(()) => handler(client, args).await,
+			Err(error) => Err(error),
+		};
+		match result {
 			Ok(value) => {
 				let text = serde_json::to_string(&value).map_err(|e| {
 					McpError::internal(format!("Failed to serialize response: {e}"))
@@ -110,6 +114,24 @@ impl ToolRegistry {
 			Err(e) => Err(e),
 		}
 	}
+}
+
+/// Check named properties before handlers normalize arguments or Serde supplies defaults.
+/// The typed handlers validate scalar values and externally tagged oneof variants.
+fn check_argument_names(args: &Value, schema: &Value) -> Result<(), McpError> {
+	if let (Some(object), Some(properties)) = (args.as_object(), schema["properties"].as_object()) {
+		for (name, value) in object {
+			let field = properties.get(name).ok_or_else(|| {
+				McpError::invalid_params(format!("Unknown tool argument `{name}`"))
+			})?;
+			check_argument_names(value, field)?;
+		}
+	} else if let (Some(items), Some(item_schema)) = (args.as_array(), schema.get("items")) {
+		for item in items {
+			check_argument_names(item, item_schema)?;
+		}
+	}
+	Ok(())
 }
 
 /// Mirrors the server's checks for whether `macaroon` may call `method`.
@@ -538,13 +560,14 @@ pub fn build_tool_registry() -> ToolRegistry {
 	let mut rpc_methods = HashMap::with_capacity(tools.len());
 	let mut handlers = HashMap::with_capacity(tools.len());
 	for spec in tools {
+		let schema = (spec.input_schema)();
 		definitions.push(ToolDefinition {
 			name: spec.name.to_string(),
 			description: spec.description.to_string(),
-			input_schema: (spec.input_schema)(),
+			input_schema: schema.clone(),
 		});
 		rpc_methods.insert(spec.name, spec.rpc_method);
-		handlers.insert(spec.name, spec.handler);
+		handlers.insert(spec.name, (spec.handler, schema));
 	}
 
 	ToolRegistry { definitions, rpc_methods, handlers }

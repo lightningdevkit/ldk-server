@@ -28,24 +28,24 @@ pub struct Payment {
 	///
 	/// For Lightning payments, this will only be updated for outbound payments once they
 	/// succeeded.
-	#[prost(uint64, optional, tag = "7")]
+	#[prost(uint64, optional, tag = "4")]
 	pub fee_paid_msat: ::core::option::Option<u64>,
 	/// The direction of the payment.
-	#[prost(enumeration = "PaymentDirection", tag = "4")]
+	#[prost(enumeration = "PaymentDirection", tag = "5")]
 	#[cfg_attr(
 		feature = "serde",
 		serde(serialize_with = "crate::serde_utils::serialize_payment_direction")
 	)]
 	pub direction: i32,
 	/// The status of the payment.
-	#[prost(enumeration = "PaymentStatus", tag = "5")]
+	#[prost(enumeration = "PaymentStatus", tag = "6")]
 	#[cfg_attr(
 		feature = "serde",
 		serde(serialize_with = "crate::serde_utils::serialize_payment_status")
 	)]
 	pub status: i32,
 	/// The timestamp, in seconds since start of the UNIX epoch, when this entry was last updated.
-	#[prost(uint64, tag = "6")]
+	#[prost(uint64, tag = "7")]
 	pub latest_update_timestamp: u64,
 }
 /// Options that control which BOLT 12 invoice fields a payer proof discloses.
@@ -118,9 +118,8 @@ pub struct Onchain {
 	pub status: ::core::option::Option<ConfirmationStatus>,
 	/// The classification of this transaction, written when the transaction is observed.
 	///
-	/// Unset for plain on-chain sends, and for payments recorded before this classification was
-	/// tracked. It may also be unset for a channel transaction that could not be classified,
-	/// e.g., one of a channel that resolved long before the transaction was first observed.
+	/// Unset for plain on-chain sends and when the wallet could not classify a channel
+	/// transaction, for example if the channel had already resolved when it was first observed.
 	#[prost(message, optional, tag = "3")]
 	pub tx_type: ::core::option::Option<TransactionType>,
 }
@@ -404,10 +403,10 @@ pub struct Bolt12Refund {
 	///
 	/// **Caution**: The `payer_note` field may come from an untrusted source. To prevent potential misuse,
 	/// all non-printable characters will be sanitized and replaced with safe characters.
-	#[prost(string, optional, tag = "5")]
+	#[prost(string, optional, tag = "4")]
 	pub payer_note: ::core::option::Option<::prost::alloc::string::String>,
 	/// The quantity of an item requested in the offer.
-	#[prost(uint64, optional, tag = "6")]
+	#[prost(uint64, optional, tag = "5")]
 	pub quantity: ::core::option::Option<u64>,
 }
 /// Represents a spontaneous (“keysend”) payment.
@@ -424,25 +423,6 @@ pub struct Spontaneous {
 	#[prost(string, optional, tag = "2")]
 	pub preimage: ::core::option::Option<::prost::alloc::string::String>,
 }
-/// Limits applying to how much fee we allow an LSP to deduct from the payment amount.
-/// See \[`LdkChannelConfig::accept_underpaying_htlcs`\] for more information.
-///
-/// \[`LdkChannelConfig::accept_underpaying_htlcs`\]: lightning::util::config::ChannelConfig::accept_underpaying_htlcs
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-#[cfg_attr(feature = "serde", serde(default))]
-#[allow(clippy::derive_partial_eq_without_eq)]
-#[derive(Clone, PartialEq, ::prost::Message)]
-pub struct LspFeeLimits {
-	/// The maximal total amount we allow any configured LSP withhold from us when forwarding the
-	/// payment.
-	#[prost(uint64, optional, tag = "1")]
-	pub max_total_opening_fee_msat: ::core::option::Option<u64>,
-	/// The maximal proportional fee, in parts-per-million millisatoshi, we allow any configured
-	/// LSP withhold from us when forwarding the payment.
-	#[prost(uint64, optional, tag = "2")]
-	pub max_proportional_opening_fee_ppm_msat: ::core::option::Option<u64>,
-}
 /// Identifies the channel and counterparty that an HTLC was processed with.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
@@ -454,7 +434,7 @@ pub struct HtlcLocator {
 	#[prost(string, tag = "1")]
 	pub channel_id: ::prost::alloc::string::String,
 	/// The `user_channel_id` for the channel.
-	/// This can be unset for older serialized events or if the payment was settled on-chain.
+	/// This can be unset if the payment was settled on-chain.
 	#[prost(string, optional, tag = "2")]
 	pub user_channel_id: ::core::option::Option<::prost::alloc::string::String>,
 	/// The node id of the counterparty for this HTLC.
@@ -788,8 +768,6 @@ pub struct Channel {
 	#[prost(uint64, optional, tag = "30")]
 	pub inbound_htlc_maximum_msat: ::core::option::Option<u64>,
 	/// The current shutdown state of the channel, if any.
-	///
-	/// Will be unset for objects serialized with LDK Node v0.1 and earlier.
 	#[prost(enumeration = "ChannelShutdownState", optional, tag = "31")]
 	pub channel_shutdown_state: ::core::option::Option<i32>,
 	/// The type of on-chain reserve maintained for this channel.
@@ -1332,26 +1310,27 @@ pub mod bolt11_invoice_description {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[cfg_attr(feature = "serde", serde(default))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct RouteParametersConfig {
 	/// The maximum total fees, in millisatoshi, that may accrue during route finding.
-	/// Defaults to 1% of the payment amount + 50 sats
+	/// Defaults to 1% of the payment amount + 50 sats.
 	#[prost(uint64, optional, tag = "1")]
 	pub max_total_routing_fee_msat: ::core::option::Option<u64>,
 	/// The maximum total CLTV delta we accept for the route.
 	/// Defaults to 1008.
-	#[prost(uint32, tag = "2")]
-	pub max_total_cltv_expiry_delta: u32,
+	#[prost(uint32, optional, tag = "2")]
+	pub max_total_cltv_expiry_delta: ::core::option::Option<u32>,
 	/// The maximum number of paths that may be used by (MPP) payments.
 	/// Defaults to 10.
-	#[prost(uint32, tag = "3")]
-	pub max_path_count: u32,
+	#[prost(uint32, optional, tag = "3")]
+	pub max_path_count: ::core::option::Option<u32>,
 	/// Selects the maximum share of a channel's total capacity which will be
 	/// sent over a channel, as a power of 1/2.
 	/// Default value: 2
-	#[prost(uint32, tag = "4")]
-	pub max_channel_saturation_power_of_half: u32,
+	#[prost(uint32, optional, tag = "4")]
+	pub max_channel_saturation_power_of_half: ::core::option::Option<u32>,
 }
 /// Routing fees for a channel as part of the network graph.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

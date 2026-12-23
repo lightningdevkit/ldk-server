@@ -69,10 +69,7 @@ use ldk_server_client::ldk_server_grpc::types::{
 	bolt11_invoice_description, Bolt11InvoiceDescription, ChannelConfig, CustomTlvRecord,
 	PayerProofOptions, RouteParametersConfig,
 };
-use ldk_server_client::{
-	DEFAULT_EXPIRY_SECS, DEFAULT_MAX_CHANNEL_SATURATION_POWER_OF_HALF, DEFAULT_MAX_PATH_COUNT,
-	DEFAULT_MAX_TOTAL_CLTV_EXPIRY_DELTA,
-};
+use ldk_server_client::DEFAULT_EXPIRY_SECS;
 use serde::Serialize;
 use serde_json::{json, Value};
 use types::{
@@ -123,6 +120,35 @@ struct Cli {
 
 	#[command(subcommand)]
 	command: Commands,
+}
+
+#[derive(clap::Args, Debug)]
+struct RoutingArgs {
+	/// Maximum total routing fee, e.g. 50sat or 50000msat.
+	/// Defaults to 1% of the payment amount + 50 sats.
+	#[arg(long)]
+	max_total_routing_fee: Option<Amount>,
+	/// Maximum total CLTV delta for the route (default: 1008).
+	#[arg(long)]
+	max_total_cltv_expiry_delta: Option<u32>,
+	/// Maximum number of paths (default: 10).
+	#[arg(long)]
+	max_path_count: Option<u32>,
+	/// Maximum share of a channel's capacity to use, as a power of 1/2 (default: 2).
+	#[arg(long)]
+	max_channel_saturation_power_of_half: Option<u32>,
+}
+
+impl RoutingArgs {
+	fn into_config(self) -> Option<RouteParametersConfig> {
+		let config = RouteParametersConfig {
+			max_total_routing_fee_msat: self.max_total_routing_fee.map(Amount::to_msat),
+			max_total_cltv_expiry_delta: self.max_total_cltv_expiry_delta,
+			max_path_count: self.max_path_count,
+			max_channel_saturation_power_of_half: self.max_channel_saturation_power_of_half,
+		};
+		(config != Default::default()).then_some(config)
+	}
 }
 
 #[derive(Subcommand, Debug)]
@@ -284,23 +310,8 @@ enum Commands {
 			help = "Amount to send, e.g. 50sat or 50000msat. Required when paying a zero-amount invoice"
 		)]
 		amount: Option<Amount>,
-		#[arg(
-			long,
-			help = "Maximum total routing fee, e.g. 50sat or 50000msat. Defaults to 1% of payment + 50 sats"
-		)]
-		max_total_routing_fee: Option<Amount>,
-		#[arg(long, help = "Maximum total CLTV delta we accept for the route (default: 1008)")]
-		max_total_cltv_expiry_delta: Option<u32>,
-		#[arg(
-			long,
-			help = "Maximum number of paths that may be used by MPP payments (default: 10)"
-		)]
-		max_path_count: Option<u32>,
-		#[arg(
-			long,
-			help = "Maximum share of a channel's total capacity to send over a channel, as a power of 1/2 (default: 2)"
-		)]
-		max_channel_saturation_power_of_half: Option<u32>,
+		#[command(flatten)]
+		routing: RoutingArgs,
 	},
 	#[command(about = "Send temporary preflight HTLC probes for a BOLT11 invoice")]
 	Bolt11SendProbes {
@@ -308,14 +319,8 @@ enum Commands {
 		invoice: String,
 		#[arg(help = "Intended amount for a variable-amount invoice, e.g. 50sat")]
 		amount: Option<Amount>,
-		#[arg(long, help = "Maximum total routing fee, e.g. 50sat or 50000msat")]
-		max_total_routing_fee: Option<Amount>,
-		#[arg(long, help = "Maximum total CLTV delta for the route")]
-		max_total_cltv_expiry_delta: Option<u32>,
-		#[arg(long, help = "Maximum number of paths that may be probed")]
-		max_path_count: Option<u32>,
-		#[arg(long, help = "Maximum channel saturation power of one half")]
-		max_channel_saturation_power_of_half: Option<u32>,
+		#[command(flatten)]
+		routing: RoutingArgs,
 	},
 	#[command(
 		about = "Send part of a fixed-amount BOLT11 invoice. Other nodes must send partial payments for the same invoice until the combined amount equals the invoice amount"
@@ -327,23 +332,8 @@ enum Commands {
 			help = "Amount from this payer, for example 50sat or 50000msat. Must be less than the invoice amount"
 		)]
 		amount: Amount,
-		#[arg(
-			long,
-			help = "Maximum total routing fee, e.g. 50sat or 50000msat. Defaults to 1% of payment + 50 sats"
-		)]
-		max_total_routing_fee: Option<Amount>,
-		#[arg(long, help = "Maximum total CLTV delta we accept for the route (default: 1008)")]
-		max_total_cltv_expiry_delta: Option<u32>,
-		#[arg(
-			long,
-			help = "Maximum number of paths that may be used by MPP payments (default: 10)"
-		)]
-		max_path_count: Option<u32>,
-		#[arg(
-			long,
-			help = "Maximum share of a channel's total capacity to send over a channel, as a power of 1/2 (default: 2)"
-		)]
-		max_channel_saturation_power_of_half: Option<u32>,
+		#[command(flatten)]
+		routing: RoutingArgs,
 	},
 	#[command(
 		about = "Create a reusable BOLT12 offer for receiving payments",
@@ -390,23 +380,8 @@ enum Commands {
 			help = "Note to include for the payee. Will be seen by recipient and reflected back in the invoice"
 		)]
 		payer_note: Option<String>,
-		#[arg(
-			long,
-			help = "Maximum total routing fee, e.g. 50sat or 50000msat. Defaults to 1% of the payment amount + 50 sats"
-		)]
-		max_total_routing_fee: Option<Amount>,
-		#[arg(long, help = "Maximum total CLTV delta we accept for the route (default: 1008)")]
-		max_total_cltv_expiry_delta: Option<u32>,
-		#[arg(
-			long,
-			help = "Maximum number of paths that may be used by MPP payments (default: 10)"
-		)]
-		max_path_count: Option<u32>,
-		#[arg(
-			long,
-			help = "Maximum share of a channel's total capacity to send over a channel, as a power of 1/2 (default: 2)"
-		)]
-		max_channel_saturation_power_of_half: Option<u32>,
+		#[command(flatten)]
+		routing: RoutingArgs,
 	},
 	#[command(about = "Create a BOLT12 refund")]
 	Bolt12SendRefund {
@@ -422,23 +397,8 @@ enum Commands {
 			help = "Note to include for the recipient. Will be reflected back in the invoice"
 		)]
 		payer_note: Option<String>,
-		#[arg(
-			long,
-			help = "Maximum total routing fee, e.g. 50sat or 50000msat. Defaults to 1% of the payment amount + 50 sats"
-		)]
-		max_total_routing_fee: Option<Amount>,
-		#[arg(long, help = "Maximum total CLTV delta we accept for the route (default: 1008)")]
-		max_total_cltv_expiry_delta: Option<u32>,
-		#[arg(
-			long,
-			help = "Maximum number of paths that may be used by MPP payments (default: 10)"
-		)]
-		max_path_count: Option<u32>,
-		#[arg(
-			long,
-			help = "Maximum share of a channel's total capacity to send over a channel, as a power of 1/2 (default: 2)"
-		)]
-		max_channel_saturation_power_of_half: Option<u32>,
+		#[command(flatten)]
+		routing: RoutingArgs,
 	},
 	#[command(about = "Request payment for a BOLT12 refund")]
 	Bolt12ReceiveRefund {
@@ -472,23 +432,8 @@ enum Commands {
 		node_id: String,
 		#[arg(help = "The amount to send, e.g. 50sat or 50000msat")]
 		amount: Amount,
-		#[arg(
-			long,
-			help = "Maximum total routing fee, e.g. 50sat or 50000msat. Defaults to 1% of payment + 50 sats"
-		)]
-		max_total_routing_fee: Option<Amount>,
-		#[arg(long, help = "Maximum total CLTV delta we accept for the route (default: 1008)")]
-		max_total_cltv_expiry_delta: Option<u32>,
-		#[arg(
-			long,
-			help = "Maximum number of paths that may be used by MPP payments (default: 10)"
-		)]
-		max_path_count: Option<u32>,
-		#[arg(
-			long,
-			help = "Maximum share of a channel's total capacity to send over a channel, as a power of 1/2 (default: 2)"
-		)]
-		max_channel_saturation_power_of_half: Option<u32>,
+		#[command(flatten)]
+		routing: RoutingArgs,
 		#[arg(
 			long = "custom-tlv",
 			value_parser = parse_custom_tlv,
@@ -516,23 +461,8 @@ enum Commands {
 		uri: String,
 		#[arg(help = "Amount to send, e.g. 50sat or 50000msat. Required for variable-amount URIs")]
 		amount: Option<Amount>,
-		#[arg(
-			long,
-			help = "Maximum total routing fee, e.g. 50sat or 50000msat. Defaults to 1% of payment + 50 sats"
-		)]
-		max_total_routing_fee: Option<Amount>,
-		#[arg(long, help = "Maximum total CLTV delta we accept for the route (default: 1008)")]
-		max_total_cltv_expiry_delta: Option<u32>,
-		#[arg(
-			long,
-			help = "Maximum number of paths that may be used by MPP payments (default: 10)"
-		)]
-		max_path_count: Option<u32>,
-		#[arg(
-			long,
-			help = "Maximum share of a channel's total capacity to send over a channel, as a power of 1/2 (default: 2)"
-		)]
-		max_channel_saturation_power_of_half: Option<u32>,
+		#[command(flatten)]
+		routing: RoutingArgs,
 		/// Wait for a Lightning payment to reach a terminal state.
 		///
 		/// With no `--wait-timeout`, waits until the payment succeeds or fails.
@@ -1114,84 +1044,37 @@ async fn main() {
 				client.bolt11_receive_variable_amount_via_jit_channel_for_hash(request).await,
 			);
 		},
-		Commands::Bolt11Send {
-			invoice,
-			amount,
-			max_total_routing_fee,
-			max_total_cltv_expiry_delta,
-			max_path_count,
-			max_channel_saturation_power_of_half,
-		} => {
+		Commands::Bolt11Send { invoice, amount, routing } => {
 			let amount_msat = amount.map(|a| a.to_msat());
-			let max_total_routing_fee_msat = max_total_routing_fee.map(|a| a.to_msat());
-			let route_parameters = RouteParametersConfig {
-				max_total_routing_fee_msat,
-				max_total_cltv_expiry_delta: max_total_cltv_expiry_delta
-					.unwrap_or(DEFAULT_MAX_TOTAL_CLTV_EXPIRY_DELTA),
-				max_path_count: max_path_count.unwrap_or(DEFAULT_MAX_PATH_COUNT),
-				max_channel_saturation_power_of_half: max_channel_saturation_power_of_half
-					.unwrap_or(DEFAULT_MAX_CHANNEL_SATURATION_POWER_OF_HALF),
-			};
 			handle_response_result::<_, Bolt11SendResponse>(
 				client
 					.bolt11_send(Bolt11SendRequest {
 						invoice,
 						amount_msat,
-						route_parameters: Some(route_parameters),
+						route_parameters: routing.into_config(),
 					})
 					.await,
 			);
 		},
-		Commands::Bolt11SendProbes {
-			invoice,
-			amount,
-			max_total_routing_fee,
-			max_total_cltv_expiry_delta,
-			max_path_count,
-			max_channel_saturation_power_of_half,
-		} => {
-			let route_parameters = RouteParametersConfig {
-				max_total_routing_fee_msat: max_total_routing_fee.map(|amount| amount.to_msat()),
-				max_total_cltv_expiry_delta: max_total_cltv_expiry_delta
-					.unwrap_or(DEFAULT_MAX_TOTAL_CLTV_EXPIRY_DELTA),
-				max_path_count: max_path_count.unwrap_or(DEFAULT_MAX_PATH_COUNT),
-				max_channel_saturation_power_of_half: max_channel_saturation_power_of_half
-					.unwrap_or(DEFAULT_MAX_CHANNEL_SATURATION_POWER_OF_HALF),
-			};
+		Commands::Bolt11SendProbes { invoice, amount, routing } => {
 			handle_response_result::<_, Bolt11SendProbesResponse>(
 				client
 					.bolt11_send_probes(Bolt11SendProbesRequest {
 						invoice,
 						amount_msat: amount.map(|amount| amount.to_msat()),
-						route_parameters: Some(route_parameters),
+						route_parameters: routing.into_config(),
 					})
 					.await,
 			);
 		},
-		Commands::Bolt11SendUnderpaying {
-			invoice,
-			amount,
-			max_total_routing_fee,
-			max_total_cltv_expiry_delta,
-			max_path_count,
-			max_channel_saturation_power_of_half,
-		} => {
+		Commands::Bolt11SendUnderpaying { invoice, amount, routing } => {
 			let amount_msat = amount.to_msat();
-			let max_total_routing_fee_msat = max_total_routing_fee.map(|a| a.to_msat());
-			let route_parameters = RouteParametersConfig {
-				max_total_routing_fee_msat,
-				max_total_cltv_expiry_delta: max_total_cltv_expiry_delta
-					.unwrap_or(DEFAULT_MAX_TOTAL_CLTV_EXPIRY_DELTA),
-				max_path_count: max_path_count.unwrap_or(DEFAULT_MAX_PATH_COUNT),
-				max_channel_saturation_power_of_half: max_channel_saturation_power_of_half
-					.unwrap_or(DEFAULT_MAX_CHANNEL_SATURATION_POWER_OF_HALF),
-			};
 			handle_response_result::<_, Bolt11SendUnderpayingResponse>(
 				client
 					.bolt11_send_underpaying(Bolt11SendUnderpayingRequest {
 						invoice,
 						amount_msat,
-						route_parameters: Some(route_parameters),
+						route_parameters: routing.into_config(),
 					})
 					.await,
 			);
@@ -1209,26 +1092,8 @@ async fn main() {
 					.await,
 			);
 		},
-		Commands::Bolt12Send {
-			offer,
-			amount,
-			quantity,
-			payer_note,
-			max_total_routing_fee,
-			max_total_cltv_expiry_delta,
-			max_path_count,
-			max_channel_saturation_power_of_half,
-		} => {
+		Commands::Bolt12Send { offer, amount, quantity, payer_note, routing } => {
 			let amount_msat = amount.map(|a| a.to_msat());
-			let max_total_routing_fee_msat = max_total_routing_fee.map(|a| a.to_msat());
-			let route_parameters = RouteParametersConfig {
-				max_total_routing_fee_msat,
-				max_total_cltv_expiry_delta: max_total_cltv_expiry_delta
-					.unwrap_or(DEFAULT_MAX_TOTAL_CLTV_EXPIRY_DELTA),
-				max_path_count: max_path_count.unwrap_or(DEFAULT_MAX_PATH_COUNT),
-				max_channel_saturation_power_of_half: max_channel_saturation_power_of_half
-					.unwrap_or(DEFAULT_MAX_CHANNEL_SATURATION_POWER_OF_HALF),
-			};
 
 			handle_response_result::<_, Bolt12SendResponse>(
 				client
@@ -1237,31 +1102,12 @@ async fn main() {
 						amount_msat,
 						quantity,
 						payer_note,
-						route_parameters: Some(route_parameters),
+						route_parameters: routing.into_config(),
 					})
 					.await,
 			);
 		},
-		Commands::Bolt12SendRefund {
-			amount,
-			expiry_secs,
-			quantity,
-			payer_note,
-			max_total_routing_fee,
-			max_total_cltv_expiry_delta,
-			max_path_count,
-			max_channel_saturation_power_of_half,
-		} => {
-			let max_total_routing_fee_msat = max_total_routing_fee.map(|a| a.to_msat());
-			let route_parameters = RouteParametersConfig {
-				max_total_routing_fee_msat,
-				max_total_cltv_expiry_delta: max_total_cltv_expiry_delta
-					.unwrap_or(DEFAULT_MAX_TOTAL_CLTV_EXPIRY_DELTA),
-				max_path_count: max_path_count.unwrap_or(DEFAULT_MAX_PATH_COUNT),
-				max_channel_saturation_power_of_half: max_channel_saturation_power_of_half
-					.unwrap_or(DEFAULT_MAX_CHANNEL_SATURATION_POWER_OF_HALF),
-			};
-
+		Commands::Bolt12SendRefund { amount, expiry_secs, quantity, payer_note, routing } => {
 			handle_response_result::<_, Bolt12SendRefundResponse>(
 				client
 					.bolt12_send_refund(Bolt12SendRefundRequest {
@@ -1269,7 +1115,7 @@ async fn main() {
 						expiry_secs,
 						quantity,
 						payer_note,
-						route_parameters: Some(route_parameters),
+						route_parameters: routing.into_config(),
 					})
 					.await,
 			);
@@ -1309,26 +1155,8 @@ async fn main() {
 					.await,
 			);
 		},
-		Commands::SpontaneousSend {
-			node_id,
-			amount,
-			max_total_routing_fee,
-			max_total_cltv_expiry_delta,
-			max_path_count,
-			max_channel_saturation_power_of_half,
-			custom_tlvs,
-			preimage,
-		} => {
+		Commands::SpontaneousSend { node_id, amount, routing, custom_tlvs, preimage } => {
 			let amount_msat = amount.to_msat();
-			let max_total_routing_fee_msat = max_total_routing_fee.map(|a| a.to_msat());
-			let route_parameters = RouteParametersConfig {
-				max_total_routing_fee_msat,
-				max_total_cltv_expiry_delta: max_total_cltv_expiry_delta
-					.unwrap_or(DEFAULT_MAX_TOTAL_CLTV_EXPIRY_DELTA),
-				max_path_count: max_path_count.unwrap_or(DEFAULT_MAX_PATH_COUNT),
-				max_channel_saturation_power_of_half: max_channel_saturation_power_of_half
-					.unwrap_or(DEFAULT_MAX_CHANNEL_SATURATION_POWER_OF_HALF),
-			};
 
 			let proto_custom_tlvs: Vec<_> = custom_tlvs
 				.into_iter()
@@ -1340,7 +1168,7 @@ async fn main() {
 					.spontaneous_send(SpontaneousSendRequest {
 						amount_msat,
 						node_id,
-						route_parameters: Some(route_parameters),
+						route_parameters: routing.into_config(),
 						custom_tlvs: proto_custom_tlvs,
 						preimage: preimage.map(|p| p.to_hex_string()),
 					})
@@ -1357,28 +1185,10 @@ async fn main() {
 					.await,
 			);
 		},
-		Commands::Pay {
-			uri,
-			amount,
-			max_total_routing_fee,
-			max_total_cltv_expiry_delta,
-			max_path_count,
-			max_channel_saturation_power_of_half,
-			wait,
-			wait_timeout,
-		} => {
+		Commands::Pay { uri, amount, routing, wait, wait_timeout } => {
 			let amount_msat = amount.map(|a| a.to_msat());
-			let max_total_routing_fee_msat = max_total_routing_fee.map(|a| a.to_msat());
-			let route_parameters = RouteParametersConfig {
-				max_total_routing_fee_msat,
-				max_total_cltv_expiry_delta: max_total_cltv_expiry_delta
-					.unwrap_or(DEFAULT_MAX_TOTAL_CLTV_EXPIRY_DELTA),
-				max_path_count: max_path_count.unwrap_or(DEFAULT_MAX_PATH_COUNT),
-				max_channel_saturation_power_of_half: max_channel_saturation_power_of_half
-					.unwrap_or(DEFAULT_MAX_CHANNEL_SATURATION_POWER_OF_HALF),
-			};
 			let request =
-				UnifiedSendRequest { uri, amount_msat, route_parameters: Some(route_parameters) };
+				UnifiedSendRequest { uri, amount_msat, route_parameters: routing.into_config() };
 			if wait {
 				let timeout = wait_timeout.map(std::time::Duration::from_secs);
 				pay_wait::pay_and_wait(&client, request, timeout).await;

@@ -812,6 +812,7 @@ async fn test_cli_open_channel_with_wait_rejected() {
 	// The `ChannelStateChanged` event is printed to stdout so scripts can read the reason.
 	let event: serde_json::Value = serde_json::from_str(&stdout).unwrap();
 	assert!(!event["user_channel_id"].as_str().unwrap().is_empty());
+	assert_eq!(event["state"], ChannelState::Closed as i32);
 	let message = event["reason"]["message"].as_str().unwrap();
 	assert!(message.contains("Channel request rejected"), "unexpected reason: {message}");
 	assert!(stderr.contains("Channel request rejected"), "stderr: {stderr}");
@@ -955,11 +956,10 @@ async fn test_subscribe_events_channel_state_lifecycle_pending_ready_closed() {
 	assert_eq!(closed_a.counterparty_node_id.as_deref(), Some(server_b.node_id()));
 	assert!(closed_a.funding_txo.is_none());
 	let reason_a = closed_a.reason.expect("closed event must include closure reason");
-	assert!(matches!(
+	assert_eq!(
 		ChannelStateChangeReasonKind::from_i32(reason_a.kind),
 		Some(ChannelStateChangeReasonKind::LocallyInitiatedCooperativeClosure)
-			| Some(ChannelStateChangeReasonKind::LegacyCooperativeClosure)
-	));
+	);
 	assert_eq!(closed_a.closure_initiator, ChannelClosureInitiator::Local as i32);
 
 	let closed_b = wait_for_event(&mut events_b, |e| {
@@ -979,11 +979,10 @@ async fn test_subscribe_events_channel_state_lifecycle_pending_ready_closed() {
 	assert_eq!(closed_b.counterparty_node_id.as_deref(), Some(server_a.node_id()));
 	assert!(closed_b.funding_txo.is_none());
 	let reason_b = closed_b.reason.expect("closed event must include closure reason");
-	assert!(matches!(
+	assert_eq!(
 		ChannelStateChangeReasonKind::from_i32(reason_b.kind),
 		Some(ChannelStateChangeReasonKind::CounterpartyInitiatedCooperativeClosure)
-			| Some(ChannelStateChangeReasonKind::LegacyCooperativeClosure)
-	));
+	);
 	assert_eq!(closed_b.closure_initiator, ChannelClosureInitiator::Remote as i32);
 }
 
@@ -1338,12 +1337,15 @@ async fn test_cli_bolt11_send() {
 	let Some(Event::PaymentSuccessful(successful)) = &event_a.event else {
 		panic!("expected PaymentSuccessful");
 	};
+	assert_eq!(successful.payment_hash, invoice_resp.payment_hash);
 	assert_eq!(successful.payment.as_ref().unwrap().payment_id, send_payment_id);
 
 	let event_b = wait_for_event(&mut events_b, |e| matches!(e, Event::PaymentReceived(_))).await;
 	let Some(Event::PaymentReceived(received)) = &event_b.event else {
 		panic!("expected PaymentReceived");
 	};
+	assert_eq!(received.payment_hash, invoice_resp.payment_hash);
+	assert_eq!(received.amount_msat, 10_000_000);
 	assert!(!received.payment.as_ref().unwrap().payment_id.is_empty());
 }
 
@@ -1380,7 +1382,10 @@ async fn test_payment_preflight_probes() {
 		.bolt11_send_probes(Bolt11SendProbesRequest {
 			invoice: fixed_invoice.invoice,
 			amount_msat: None,
-			route_parameters: None,
+			route_parameters: Some(ldk_server_grpc::types::RouteParametersConfig {
+				max_total_routing_fee_msat: Some(50_000),
+				..Default::default()
+			}),
 		})
 		.await
 		.unwrap();
@@ -2376,18 +2381,24 @@ async fn test_hodl_invoice_claim() {
 		let Some(Event::PaymentClaimable(claimable_event)) = &claimable.event else {
 			panic!("expected PaymentClaimable");
 		};
-		assert!(claimable_event.claim_deadline.is_some());
+		assert!(
+			u64::from(claimable_event.claim_deadline.unwrap())
+				> bitcoind.bitcoind.client.get_block_count().unwrap().0
+		);
 		assert!(!claimable_event.payment_id.is_empty());
 
+		assert_eq!(claimable_event.payment_hash, payment_hash_hex);
 		assert_eq!(claimable_event.claimable_amount_msat, 10_000_000);
 
 		let channels = server_b.client().list_channels(ListChannelsRequest {}).await.unwrap();
 		let pending_htlcs = &channels.channels[0].pending_inbound_htlcs;
-		assert!(
-			pending_htlcs
-				.iter()
-				.any(|htlc| htlc.payment_hash == payment_hash_hex && htlc.amount_msat == 10_000_000),
-			"held payment missing from pending inbound HTLCs: {pending_htlcs:?}"
+		let htlc = pending_htlcs
+			.iter()
+			.find(|htlc| htlc.payment_hash == payment_hash_hex && htlc.amount_msat == 10_000_000)
+			.expect("held payment missing from pending inbound HTLCs");
+		assert_eq!(
+			claimable_event.claim_deadline.unwrap(),
+			htlc.cltv_expiry - ldk_node::lightning::chain::channelmonitor::HTLC_FAIL_BACK_BUFFER
 		);
 
 		if *try_wrong_preimage {
@@ -2569,7 +2580,10 @@ async fn test_jit_hodl_invoice_claim() {
 	let Some(Event::PaymentClaimable(claimable_event)) = &claimable.event else {
 		panic!("expected PaymentClaimable");
 	};
-	assert!(claimable_event.claim_deadline.is_some());
+	assert!(
+		u64::from(claimable_event.claim_deadline.unwrap())
+			> bitcoind.bitcoind.client.get_block_count().unwrap().0
+	);
 	assert!(!claimable_event.payment_id.is_empty());
 
 	// Before claiming, both the event and the pending payment report the amount net of the
@@ -2663,7 +2677,10 @@ async fn test_jit_hodl_invoice_fail() {
 	let Some(Event::PaymentClaimable(claimable_event)) = &claimable.event else {
 		panic!("expected PaymentClaimable");
 	};
-	assert!(claimable_event.claim_deadline.is_some());
+	assert!(
+		u64::from(claimable_event.claim_deadline.unwrap())
+			> bitcoind.bitcoind.client.get_block_count().unwrap().0
+	);
 	assert!(!claimable_event.payment_id.is_empty());
 
 	run_cli(&server_c, &["bolt11-fail-for-id", &claimable_event.payment_id]);

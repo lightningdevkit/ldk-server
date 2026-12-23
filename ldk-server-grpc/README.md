@@ -15,7 +15,6 @@ The proto definitions live in `src/proto/`:
 | `api.proto` | RPC request/response messages with documentation |
 | `types.proto` | Shared types: Payment, Channel, Peer, ForwardedPayment, etc. |
 | `events.proto` | Event envelope and event types for streaming |
-| `error.proto` | Error response definitions |
 
 ## Using from Other Languages
 

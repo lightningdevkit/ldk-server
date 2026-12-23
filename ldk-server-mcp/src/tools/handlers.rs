@@ -28,11 +28,7 @@ use ldk_server_client::ldk_server_grpc::api::{
 	SignMessageRequest, SpliceInRequest, SpliceOutRequest, SpontaneousSendProbesRequest,
 	SpontaneousSendRequest, UnifiedSendRequest, UpdateChannelConfigRequest, VerifySignatureRequest,
 };
-use ldk_server_client::ldk_server_grpc::types::RouteParametersConfig;
-use ldk_server_client::{
-	DEFAULT_EXPIRY_SECS, DEFAULT_MAX_CHANNEL_SATURATION_POWER_OF_HALF, DEFAULT_MAX_PATH_COUNT,
-	DEFAULT_MAX_TOTAL_CLTV_EXPIRY_DELTA,
-};
+use ldk_server_client::DEFAULT_EXPIRY_SECS;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -73,56 +69,6 @@ fn parse_request_with_amount<T: DeserializeOwned>(
 fn serialize_response<T: Serialize>(response: T) -> Result<Value, McpError> {
 	serde_json::to_value(response)
 		.map_err(|e| McpError::internal(format!("Failed to serialize response: {e}")))
-}
-
-#[derive(Default)]
-struct RouteParameterDefaults {
-	max_total_cltv_expiry_delta: bool,
-	max_path_count: bool,
-	max_channel_saturation_power_of_half: bool,
-}
-
-impl RouteParameterDefaults {
-	fn from_args(args: &Value) -> Option<Self> {
-		let route_parameters = args.get("route_parameters")?.as_object()?;
-		Some(Self {
-			max_total_cltv_expiry_delta: !route_parameters
-				.contains_key("max_total_cltv_expiry_delta"),
-			max_path_count: !route_parameters.contains_key("max_path_count"),
-			max_channel_saturation_power_of_half: !route_parameters
-				.contains_key("max_channel_saturation_power_of_half"),
-		})
-	}
-
-	fn apply(self, route_parameters: &mut RouteParametersConfig) {
-		if self.max_total_cltv_expiry_delta {
-			route_parameters.max_total_cltv_expiry_delta = DEFAULT_MAX_TOTAL_CLTV_EXPIRY_DELTA;
-		}
-		if self.max_path_count {
-			route_parameters.max_path_count = DEFAULT_MAX_PATH_COUNT;
-		}
-		if self.max_channel_saturation_power_of_half {
-			route_parameters.max_channel_saturation_power_of_half =
-				DEFAULT_MAX_CHANNEL_SATURATION_POWER_OF_HALF;
-		}
-	}
-}
-
-fn parse_request_with_route_parameters<T, F>(
-	args: Value, route_parameters: F,
-) -> Result<T, McpError>
-where
-	T: DeserializeOwned,
-	F: FnOnce(&mut T) -> &mut Option<RouteParametersConfig>,
-{
-	let route_defaults = RouteParameterDefaults::from_args(&args);
-	let mut request = parse_request(args)?;
-	if let Some(route_defaults) = route_defaults {
-		if let Some(route_parameters) = route_parameters(&mut request).as_mut() {
-			route_defaults.apply(route_parameters);
-		}
-	}
-	Ok(request)
 }
 
 pub async fn handle_create_macaroon(
@@ -283,10 +229,7 @@ pub async fn handle_bolt11_receive_variable_amount_via_jit_channel_for_hash(
 }
 
 pub async fn handle_bolt11_send(client: &LdkServerClient, args: Value) -> Result<Value, McpError> {
-	let request: Bolt11SendRequest =
-		parse_request_with_route_parameters(args, |request: &mut Bolt11SendRequest| {
-			&mut request.route_parameters
-		})?;
+	let request: Bolt11SendRequest = parse_request(args)?;
 	let response = client.bolt11_send(request).await.map_err(McpError::from)?;
 	serialize_response(response)
 }
@@ -294,10 +237,7 @@ pub async fn handle_bolt11_send(client: &LdkServerClient, args: Value) -> Result
 pub async fn handle_bolt11_send_probes(
 	client: &LdkServerClient, args: Value,
 ) -> Result<Value, McpError> {
-	let request: Bolt11SendProbesRequest =
-		parse_request_with_route_parameters(args, |request: &mut Bolt11SendProbesRequest| {
-			&mut request.route_parameters
-		})?;
+	let request: Bolt11SendProbesRequest = parse_request(args)?;
 	let response = client.bolt11_send_probes(request).await.map_err(McpError::from)?;
 	serialize_response(response)
 }
@@ -305,10 +245,7 @@ pub async fn handle_bolt11_send_probes(
 pub async fn handle_bolt11_send_underpaying(
 	client: &LdkServerClient, args: Value,
 ) -> Result<Value, McpError> {
-	let request: Bolt11SendUnderpayingRequest =
-		parse_request_with_route_parameters(args, |request: &mut Bolt11SendUnderpayingRequest| {
-			&mut request.route_parameters
-		})?;
+	let request: Bolt11SendUnderpayingRequest = parse_request(args)?;
 	let response = client.bolt11_send_underpaying(request).await.map_err(McpError::from)?;
 	serialize_response(response)
 }
@@ -322,10 +259,7 @@ pub async fn handle_bolt12_receive(
 }
 
 pub async fn handle_bolt12_send(client: &LdkServerClient, args: Value) -> Result<Value, McpError> {
-	let request: Bolt12SendRequest =
-		parse_request_with_route_parameters(args, |request: &mut Bolt12SendRequest| {
-			&mut request.route_parameters
-		})?;
+	let request: Bolt12SendRequest = parse_request(args)?;
 	let response = client.bolt12_send(request).await.map_err(McpError::from)?;
 	serialize_response(response)
 }
@@ -333,10 +267,7 @@ pub async fn handle_bolt12_send(client: &LdkServerClient, args: Value) -> Result
 pub async fn handle_bolt12_send_refund(
 	client: &LdkServerClient, args: Value,
 ) -> Result<Value, McpError> {
-	let mut request: Bolt12SendRefundRequest =
-		parse_request_with_route_parameters(args, |request: &mut Bolt12SendRefundRequest| {
-			&mut request.route_parameters
-		})?;
+	let mut request: Bolt12SendRefundRequest = parse_request(args)?;
 	if request.expiry_secs == 0 {
 		request.expiry_secs = DEFAULT_EXPIRY_SECS;
 	}
@@ -363,10 +294,7 @@ pub async fn handle_bolt12_create_payer_proof(
 pub async fn handle_spontaneous_send(
 	client: &LdkServerClient, args: Value,
 ) -> Result<Value, McpError> {
-	let request: SpontaneousSendRequest =
-		parse_request_with_route_parameters(args, |request: &mut SpontaneousSendRequest| {
-			&mut request.route_parameters
-		})?;
+	let request: SpontaneousSendRequest = parse_request(args)?;
 	let response = client.spontaneous_send(request).await.map_err(McpError::from)?;
 	serialize_response(response)
 }
@@ -380,10 +308,7 @@ pub async fn handle_spontaneous_send_probes(
 }
 
 pub async fn handle_unified_send(client: &LdkServerClient, args: Value) -> Result<Value, McpError> {
-	let request: UnifiedSendRequest =
-		parse_request_with_route_parameters(args, |request: &mut UnifiedSendRequest| {
-			&mut request.route_parameters
-		})?;
+	let request: UnifiedSendRequest = parse_request(args)?;
 	let response = client.unified_send(request).await.map_err(McpError::from)?;
 	serialize_response(response)
 }
@@ -762,48 +687,44 @@ mod tests {
 	}
 
 	#[test]
-	fn parse_request_with_route_parameters_fills_missing_defaults() {
-		let request: Bolt11SendRequest = parse_request_with_route_parameters(
-			json!({
-				"invoice": "lnbc1example",
-				"route_parameters": {
-					"max_path_count": 3
-				}
-			}),
-			|request: &mut Bolt11SendRequest| &mut request.route_parameters,
-		)
+	fn partial_route_parameters_preserve_omitted_fields() {
+		let request: Bolt11SendRequest = parse_request(json!({
+			"invoice": "lnbc1example",
+			"route_parameters": {
+				"max_path_count": 3
+			}
+		}))
 		.unwrap();
 
 		let route_parameters = request.route_parameters.unwrap();
-		assert_eq!(
-			route_parameters.max_total_cltv_expiry_delta,
-			DEFAULT_MAX_TOTAL_CLTV_EXPIRY_DELTA
-		);
-		assert_eq!(route_parameters.max_path_count, 3);
-		assert_eq!(
-			route_parameters.max_channel_saturation_power_of_half,
-			DEFAULT_MAX_CHANNEL_SATURATION_POWER_OF_HALF
-		);
+		assert_eq!(route_parameters.max_total_cltv_expiry_delta, None);
+		assert_eq!(route_parameters.max_path_count, Some(3));
+		assert_eq!(route_parameters.max_channel_saturation_power_of_half, None);
 	}
 
 	#[test]
-	fn parse_request_with_route_parameters_preserves_explicit_values() {
-		let request: UnifiedSendRequest = parse_request_with_route_parameters(
-			json!({
-				"uri": "bitcoin:tb1qexample?amount=0.001",
-				"route_parameters": {
-					"max_total_cltv_expiry_delta": 0,
-					"max_path_count": 1,
-					"max_channel_saturation_power_of_half": 4
-				}
-			}),
-			|request: &mut UnifiedSendRequest| &mut request.route_parameters,
-		)
+	fn route_parameters_preserve_explicit_values() {
+		let request: UnifiedSendRequest = parse_request(json!({
+			"uri": "bitcoin:tb1qexample?amount=0.001",
+			"route_parameters": {
+				"max_total_cltv_expiry_delta": 0,
+				"max_path_count": 1,
+				"max_channel_saturation_power_of_half": 4
+			}
+		}))
 		.unwrap();
 
 		let route_parameters = request.route_parameters.unwrap();
-		assert_eq!(route_parameters.max_total_cltv_expiry_delta, 0);
-		assert_eq!(route_parameters.max_path_count, 1);
-		assert_eq!(route_parameters.max_channel_saturation_power_of_half, 4);
+		assert_eq!(route_parameters.max_total_cltv_expiry_delta, Some(0));
+		assert_eq!(route_parameters.max_path_count, Some(1));
+		assert_eq!(route_parameters.max_channel_saturation_power_of_half, Some(4));
+	}
+
+	#[test]
+	fn rejects_misplaced_routing_fee_limit() {
+		let result = parse_request::<SpontaneousSendRequest>(json!({
+			"route_parameters": {"overrides": {"max_total_routing_fee_msat": 0}}
+		}));
+		assert!(result.is_err());
 	}
 }

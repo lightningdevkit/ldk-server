@@ -12,13 +12,15 @@ COPY ldk-server-cli/Cargo.toml ldk-server-cli/Cargo.toml
 COPY ldk-server-client/Cargo.toml ldk-server-client/Cargo.toml
 COPY ldk-server-grpc/Cargo.toml ldk-server-grpc/Cargo.toml
 COPY ldk-server-grpc/build.rs ldk-server-grpc/build.rs
+COPY ldk-server-macaroons/Cargo.toml ldk-server-macaroons/Cargo.toml
 COPY ldk-server-mcp/Cargo.toml ldk-server-mcp/Cargo.toml
 
 # Create dummy source files so cargo can resolve and build dependencies
-RUN mkdir -p ldk-server/src ldk-server-cli/src ldk-server-client/src ldk-server-grpc/src ldk-server-mcp/src \
+RUN mkdir -p ldk-server/src ldk-server-cli/src ldk-server-client/src ldk-server-grpc/src ldk-server-macaroons/src ldk-server-mcp/src \
     && echo "fn main() {}" > ldk-server/src/main.rs \
     && echo "fn main() {}" > ldk-server-cli/src/main.rs \
     && echo "" > ldk-server-client/src/lib.rs \
+    && echo "" > ldk-server-macaroons/src/lib.rs \
     && echo "" > ldk-server-grpc/src/lib.rs \
     && echo "fn main() {}" > ldk-server-mcp/src/main.rs
 
@@ -36,7 +38,7 @@ RUN if [ "$ENABLE_LSPS2" = "true" ]; then \
 # Copy real source and rebuild
 COPY . .
 RUN touch ldk-server/src/main.rs ldk-server-cli/src/main.rs \
-    ldk-server-client/src/lib.rs ldk-server-grpc/src/lib.rs \
+    ldk-server-client/src/lib.rs ldk-server-grpc/src/lib.rs ldk-server-macaroons/src/lib.rs \
     && if [ "$ENABLE_LSPS2" = "true" ]; then \
         cargo build --release --locked --features experimental-lsps2-support \
             -p ldk-server \

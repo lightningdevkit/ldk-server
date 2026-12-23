@@ -38,6 +38,21 @@ fn load_macaroon_rejects_oversized_toml() {
 }
 
 #[test]
+fn load_rejects_root_with_missing_caveats() {
+	let (directory, store) = test_store("missing-caveats");
+	let path = store.directory.join(ADMIN_ROOT_FILE);
+	drop(store);
+
+	let root = fs::read_to_string(&path).unwrap();
+	let incomplete = root.strip_suffix("caveats = []\n").unwrap();
+	write_private_file(&path, incomplete.as_bytes()).unwrap();
+
+	let error = MacaroonStore::load_or_create(&directory).err().unwrap();
+	assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+	assert!(error.to_string().contains("missing field `caveats`"));
+}
+
+#[test]
 fn load_rejects_duplicate_root_names_and_ids() {
 	for duplicate in ["name", "ID"] {
 		let (directory, store) = test_store("duplicate-root");

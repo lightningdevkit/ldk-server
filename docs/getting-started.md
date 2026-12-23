@@ -139,7 +139,7 @@ ldk-server-cli pay --wait --wait-timeout 30 "$INVOICE_OR_OFFER"
 ```
 
 For both BOLT11 and BOLT12, stdout contains the full shared `PaymentSuccessful` or
-`PaymentFailed` event. Success includes the payment preimage and, for standard BOLT12
+`PaymentFailed` event. Success includes the payment preimage when available and, for standard BOLT12
 payments, the invoice needed to create a payer proof. Failure includes the failure reason
 if known. Progress messages go to stderr, so you can redirect stdout to save the result as JSON.
 

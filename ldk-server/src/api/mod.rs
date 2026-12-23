@@ -141,33 +141,34 @@ pub(crate) fn build_channel_config_from_proto(
 pub(crate) fn build_route_parameters_config_from_proto(
 	proto_route_params: Option<ldk_server_grpc::types::RouteParametersConfig>,
 ) -> Result<Option<RouteParametersConfig>, LdkServerError> {
-	match proto_route_params {
-		Some(params) => {
-			let max_path_count = params.max_path_count.try_into().map_err(|_| {
-				LdkServerError::new(
-					InvalidRequestError,
-					format!("Invalid max_path_count, must be between 0 and {}", u8::MAX),
-				)
-			})?;
-			let max_channel_saturation_power_of_half =
-				params.max_channel_saturation_power_of_half.try_into().map_err(|_| {
-					LdkServerError::new(
-						InvalidRequestError,
-						format!(
-							"Invalid max_channel_saturation_power_of_half, must be between 0 and {}",
-							u8::MAX
-						),
-					)
-				})?;
-			Ok(Some(RouteParametersConfig {
-				max_total_routing_fee_msat: params.max_total_routing_fee_msat,
-				max_total_cltv_expiry_delta: params.max_total_cltv_expiry_delta,
-				max_path_count,
-				max_channel_saturation_power_of_half,
-			}))
-		},
-		None => Ok(None),
+	let params = proto_route_params.unwrap_or_default();
+	if params == Default::default() {
+		return Ok(None);
 	}
+	let mut config = RouteParametersConfig {
+		max_total_routing_fee_msat: params.max_total_routing_fee_msat,
+		..RouteParametersConfig::default()
+	};
+	if let Some(delta) = params.max_total_cltv_expiry_delta {
+		config.max_total_cltv_expiry_delta = delta;
+	}
+	if let Some(count) = params.max_path_count {
+		config.max_path_count = routing_limit_u8(count, "max_path_count")?;
+	}
+	if let Some(power) = params.max_channel_saturation_power_of_half {
+		config.max_channel_saturation_power_of_half =
+			routing_limit_u8(power, "max_channel_saturation_power_of_half")?;
+	}
+	Ok(Some(config))
+}
+
+fn routing_limit_u8(value: u32, field: &str) -> Result<u8, LdkServerError> {
+	u8::try_from(value).map_err(|_| {
+		LdkServerError::new(
+			InvalidRequestError,
+			format!("Invalid {field}, must be between 0 and {}", u8::MAX),
+		)
+	})
 }
 
 pub(crate) fn proto_to_node_custom_tlv(proto: &ProtoCustomTlvRecord) -> NodeCustomTlvRecord {
@@ -181,6 +182,38 @@ pub(crate) fn node_to_proto_custom_tlv(node: &NodeCustomTlvRecord) -> ProtoCusto
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn routing_defaults_distinguish_omitted_limits_from_encoded_zeroes() {
+		use ldk_server_grpc::types::RouteParametersConfig as Wire;
+		use prost::Message;
+
+		// The first message sets only the fee cap. The second also sets zero paths.
+		for (bytes, expected_paths) in [
+			(&[0x08, 0x00][..], RouteParametersConfig::default().max_path_count),
+			(&[0x08, 0x00, 0x18, 0x00][..], 0),
+		] {
+			let wire = Wire::decode(bytes).unwrap();
+			assert_eq!(wire.encode_to_vec(), bytes);
+			let config = build_route_parameters_config_from_proto(Some(wire)).unwrap().unwrap();
+			assert_eq!(config.max_total_routing_fee_msat, Some(0));
+			assert_eq!(config.max_path_count, expected_paths);
+		}
+	}
+
+	#[test]
+	fn setting_a_path_limit_leaves_the_fee_budget_to_ldk() {
+		let wire = ldk_server_grpc::types::RouteParametersConfig {
+			max_path_count: Some(1),
+			..Default::default()
+		};
+		let config = build_route_parameters_config_from_proto(Some(wire)).unwrap().unwrap();
+		assert_eq!(config.max_total_routing_fee_msat, None);
+		assert_eq!(config.max_path_count, 1);
+		assert!(build_route_parameters_config_from_proto(Some(Default::default()))
+			.unwrap()
+			.is_none());
+	}
 
 	#[test]
 	fn amount_is_required() {

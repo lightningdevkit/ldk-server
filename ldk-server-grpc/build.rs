@@ -50,6 +50,10 @@ fn generate_protos() {
 		)
 		.type_attribute(".", "#[cfg_attr(feature = \"serde\", serde(rename_all = \"snake_case\"))]")
 		.message_attribute(".", "#[cfg_attr(feature = \"serde\", serde(default))]")
+		.message_attribute(
+			"types.RouteParametersConfig",
+			"#[cfg_attr(feature = \"serde\", serde(deny_unknown_fields))]",
+		)
 		.field_attribute(
 			"types.Bolt11.secret",
 			"#[cfg_attr(feature = \"serde\", serde(serialize_with = \"crate::serde_utils::serialize_opt_bytes_hex\"))]",
@@ -111,14 +115,13 @@ fn generate_protos() {
 				"src/proto/api.proto",
 				"src/proto/types.proto",
 				"src/proto/events.proto",
-				"src/proto/error.proto",
 			],
 			&["src/proto/"],
 		)
 		.expect("protobuf compilation failed");
 	let out_dir = env::var("OUT_DIR").unwrap();
 	println!("OUT_DIR: {}", &out_dir);
-	for file in &["api.rs", "types.rs", "events.rs", "error.rs"] {
+	for file in &["api.rs", "types.rs", "events.rs"] {
 		let from_path = Path::new(&out_dir).join(file);
 		let content = fs::read(&from_path).unwrap();
 		let mut dest = fs::File::create(Path::new("src").join(file)).unwrap();
