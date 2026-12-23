@@ -2502,6 +2502,76 @@ async fn test_hodl_invoice_fail() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn test_bolt12_receive_via_jit_channel() {
+	let bitcoind = TestBitcoind::new();
+
+	// A: payer
+	let server_a = LdkServerHandle::start(&bitcoind).await;
+	// B: LSP node (all e2e servers include LSPS2 service config, 1% opening fee)
+	let server_b = LdkServerHandle::start(&bitcoind).await;
+
+	// Open channel A -> B, and fund B so it can open the JIT channel to C.
+	setup_funded_channel(&bitcoind, &server_a, &server_b, 1_000_000).await;
+	let addr_b = server_b.client().onchain_receive(OnchainReceiveRequest {}).await.unwrap().address;
+	bitcoind.fund_address(&addr_b, 1.0);
+	mine_and_sync(&bitcoind, &[&server_a, &server_b], 6).await;
+
+	// C: JIT client without any channel, so it has no inbound liquidity.
+	let lsp_pubkey = server_b.node_id().to_string();
+	let lsp_addr = format!("127.0.0.1:{}", server_b.p2p_port);
+	let server_c = LdkServerHandle::start_with_config(&bitcoind, |params| {
+		TestConfigBuilder::new(params).lsps_client(&lsp_pubkey, &lsp_addr, true).build()
+	})
+	.await;
+	let mut events_c = server_c.client().subscribe_events().await.unwrap();
+
+	// C has no channel, so it can only answer A's invoice request directly: connect A to C, as
+	// LDK Node's own BOLT12 JIT test does.
+	let c_addr = format!("127.0.0.1:{}", server_c.p2p_port);
+	run_cli(&server_a, &["connect-peer", server_c.node_id(), &c_addr]);
+
+	// A plain variable-amount offer, without any JIT-specific call.
+	let offer = server_c
+		.client()
+		.bolt12_receive(Bolt12ReceiveRequest {
+			description: "jit offer".to_string(),
+			amount_msat: None,
+			expiry_secs: None,
+			quantity: None,
+		})
+		.await
+		.unwrap()
+		.offer;
+
+	// Pay the same offer twice. The first payment needs a JIT channel, and the LSP withholds its 1%
+	// opening fee. The second fits into the inbound liquidity left on that channel, so it arrives in
+	// full over the same channel.
+	let mut jit_channel_id = None;
+	for (amount_msat, skimmed_fee_msat) in [(100_000_000, Some(1_000_000)), (5_000_000, None)] {
+		let amount = format!("{amount_msat}msat");
+		run_cli(&server_a, &["pay", "--wait", "--wait-timeout", "60", &offer, &amount]);
+
+		let received =
+			wait_for_event(&mut events_c, |e| matches!(e, Event::PaymentReceived(_))).await;
+		let Some(Event::PaymentReceived(received)) = received.event else {
+			panic!("expected PaymentReceived");
+		};
+		let payment = received.payment.unwrap();
+		assert_eq!(payment.amount_msat, Some(amount_msat - skimmed_fee_msat.unwrap_or(0)));
+		let Some(payment_kind::Kind::Bolt12Offer(kind)) = payment.kind.unwrap().kind else {
+			panic!("expected a BOLT12 offer payment");
+		};
+		assert_eq!(kind.counterparty_skimmed_fee_msat, skimmed_fee_msat);
+
+		let channels = server_c.client().list_channels(ListChannelsRequest {}).await.unwrap();
+		assert_eq!(channels.channels.len(), 1);
+		assert_eq!(channels.channels[0].counterparty_node_id, lsp_pubkey);
+		let channel_id = channels.channels[0].channel_id.clone();
+		assert_eq!(*jit_channel_id.get_or_insert_with(|| channel_id.clone()), channel_id);
+	}
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn test_jit_hodl_invoice_claim() {
 	let bitcoind = TestBitcoind::new();
 
