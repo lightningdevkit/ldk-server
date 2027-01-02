@@ -349,7 +349,24 @@ fn main() {
 	let mut sigint_stream = register_signal(&runtime, SignalKind::interrupt());
 
 	info!("Starting ldk-server version {FULL_VERSION}");
-	match node.start() {
+	// `Node::start` blocks until the initial chain sync is done, which can take hours, and can't be
+	// interrupted. Exit right away if we're asked to stop before it returns.
+	let startup_node = Arc::clone(&node);
+	let startup = runtime.spawn_blocking(move || startup_node.start());
+	let start_result = runtime.block_on(async {
+		tokio::select! {
+			res = startup => res.expect("LDK Node startup panicked"),
+			_ = sigterm_stream.recv() => {
+				info!("Received SIGTERM during startup, exiting..");
+				std::process::exit(0);
+			},
+			_ = sigint_stream.recv() => {
+				info!("Received SIGINT during startup, exiting..");
+				std::process::exit(0);
+			},
+		}
+	});
+	match start_result {
 		Ok(()) => {},
 		Err(e) => {
 			error!("Failed to start up LDK Node: {e}");
